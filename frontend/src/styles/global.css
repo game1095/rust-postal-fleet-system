@@ -1,0 +1,334 @@
+@import "@fontsource/ibm-plex-sans-thai/400.css";
+@import "@fontsource/ibm-plex-sans-thai/500.css";
+@import "@fontsource/ibm-plex-sans-thai/600.css";
+@import "@fontsource/ibm-plex-sans-thai/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
+@import "@fontsource/jetbrains-mono/700.css";
+@import "@fontsource/anuphan/600.css";
+@import "@fontsource/anuphan/700.css";
+@import "@fontsource/kanit/500.css";
+@import "@fontsource/kanit/700.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+:root {
+  /* Backoffice: Swiss Grid & Official Ledger */
+  --bo-canvas: #f7f6f2;
+  --bo-surface: #ffffff;
+  --bo-border: #d6d3ce;
+  --bo-border-strong: #a8a29e;
+  --bo-text: #18181b;
+  --bo-text-muted: #52525b;
+  --bo-accent: #c8102e;
+  --bo-accent-hover: #a60d26;
+  --bo-sidebar: #18181b;
+
+  /* Landing: Tactile Diorama x Thailand Post Heritage */
+  --land-ground: #f4efe6;
+  --land-river: #cbe4f0;
+  --land-road: #ffffff;
+  --land-red: #e30613;
+  --land-yellow: #f5b700;
+  --land-navy: #1d2b44;
+  --land-panel: #fffdf9;
+
+  --font-thai: "IBM Plex Sans Thai", system-ui, -apple-system, sans-serif;
+  --font-display: "Anuphan", "Kanit", "IBM Plex Sans Thai", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-thai);
+  color: var(--bo-text);
+  background: var(--bo-canvas);
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Status Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+.badge-active {
+  background: #ecfdf5;
+  color: #065f46;
+  border-color: #a7f3d0;
+}
+
+.badge-replaced,
+.badge-expired {
+  background: #f4f4f5;
+  color: #52525b;
+  border-color: #d4d4d8;
+}
+
+.badge-draft {
+  background: #eff6ff;
+  color: #1e40af;
+  border-color: #bfdbfe;
+}
+
+.badge-warn {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+/* Swiss Grid Inputs & Buttons */
+.bo-input,
+.bo-select {
+  width: 100%;
+  height: 36px;
+  padding: 6px 10px;
+  background: #ffffff;
+  border: 1px solid var(--bo-border);
+  border-radius: 3px;
+  font-family: var(--font-thai);
+  font-size: 13.5px;
+  color: var(--bo-text);
+  outline: none;
+  transition: border-color 0.12s ease;
+}
+
+.bo-input:focus,
+.bo-select:focus {
+  border-color: var(--bo-accent);
+}
+
+.bo-input[readonly],
+.bo-input:disabled {
+  background: #f4f4f5;
+  color: var(--bo-text-muted);
+}
+
+.bo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  font-family: var(--font-thai);
+  font-size: 13.5px;
+  font-weight: 600;
+  border-radius: 3px;
+  border: 1px solid var(--bo-border);
+  background: #ffffff;
+  color: var(--bo-text);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.bo-btn:hover:not(:disabled) {
+  background: #f4f4f5;
+  border-color: var(--bo-border-strong);
+}
+
+.bo-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.bo-btn-primary {
+  background: var(--bo-accent);
+  border-color: var(--bo-accent);
+  color: #ffffff;
+}
+
+.bo-btn-primary:hover:not(:disabled) {
+  background: var(--bo-accent-hover);
+  border-color: var(--bo-accent-hover);
+}
+
+.bo-btn-sm {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.bo-btn-danger {
+  color: #991b1b;
+  border-color: #fca5a5;
+  background: #ffffff;
+}
+
+.bo-btn-danger:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #ef4444;
+}
+
+/* Swiss Grid Ledger Rows & List Items */
+.bo-route-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid #e4e4e7;
+  border-left: 3px solid transparent;
+  background: #ffffff;
+  cursor: pointer;
+  display: block;
+  transition: background-color 0.1s ease;
+}
+
+.bo-route-item:hover {
+  background: #faf9f6;
+}
+
+.bo-route-item.is-active {
+  border-left-color: var(--bo-accent);
+  background: #f7f6f2;
+}
+
+.bo-ledger-row {
+  border-bottom: 1px solid #e4e4e7;
+  background: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.bo-ledger-row:hover {
+  background: #faf9f6;
+}
+
+.bo-ledger-row.is-active-contract {
+  background: #fcfcfb;
+}
+
+.bo-ledger-row.is-active-contract:hover {
+  background: #f7f6f2;
+}
+
+.bo-seg-btn {
+  padding: 4px 9px;
+  font-family: var(--font-thai);
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--bo-border);
+  background: #ffffff;
+  color: var(--bo-text-muted);
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+}
+
+.bo-seg-btn:hover {
+  background: #f4f4f5;
+  color: var(--bo-text);
+}
+
+.bo-seg-btn.is-active {
+  background: #18181b;
+  border-color: #18181b;
+  color: #ffffff;
+}
+
+.bo-seg-btn.is-active-red {
+  background: var(--bo-accent);
+  border-color: var(--bo-accent);
+  color: #ffffff;
+}
+
+/* Landing Retro-Print Tactile Card Style */
+.diorama-panel {
+  background: var(--land-panel);
+  border: 2px solid var(--land-navy);
+  box-shadow: 4px 4px 0px var(--land-navy);
+  border-radius: 4px;
+}
+
+.diorama-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: var(--land-panel);
+  color: var(--land-navy);
+  border: 2px solid var(--land-navy);
+  box-shadow: 3px 3px 0px var(--land-navy);
+  border-radius: 4px;
+  font-family: var(--font-thai);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.diorama-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px var(--land-navy);
+}
+
+.diorama-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px var(--land-navy);
+}
+
+.diorama-btn-red {
+  background: var(--land-red);
+  color: #ffffff;
+}
+
+.airmail-stripe {
+  height: 6px;
+  width: 100%;
+  background: repeating-linear-gradient(
+    -45deg,
+    #e30613 0px,
+    #e30613 10px,
+    #fffdf9 10px,
+    #fffdf9 18px,
+    #1d2b44 18px,
+    #1d2b44 28px,
+    #fffdf9 28px,
+    #fffdf9 36px
+  );
+}
+
+.postmark-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 2px solid var(--land-red);
+  color: var(--land-red);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  border-radius: 999px;
+  transform: rotate(-2deg);
+  letter-spacing: 0.04em;
+}
+

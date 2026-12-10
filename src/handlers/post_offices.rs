@@ -1,0 +1,166 @@
+use axum::{
+    Extension, Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{
+    auth::require_editor,
+    error::AppError,
+    models::{AuthUser, PostOfficePayload, PostOfficeRow},
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q: Option<String>,
+}
+
+fn validate_post_office(payload: &PostOfficePayload) -> Result<(), AppError> {
+    if payload.office_code.trim().is_empty() || payload.name.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "กรุณากรอกรหัสที่ทำการและชื่อที่ทำการไปรษณีย์".to_string(),
+        ));
+    }
+    if !(-90.0..=90.0).contains(&payload.latitude) || !(-180.0..=180.0).contains(&payload.longitude) {
+        return Err(AppError::BadRequest(
+            "พิกัด Latitude (-90 ถึง 90) หรือ Longitude (-180 ถึง 180) ไม่ถูกต้อง".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn list_post_offices(
+    State(state): State<AppState>,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<Vec<PostOfficeRow>>, AppError> {
+    let q = query.q.unwrap_or_default().trim().to_string();
+    let pattern = format!("%{q}%");
+
+    let rows = sqlx::query_as::<_, PostOfficeRow>(
+        r#"
+        SELECT
+            po.id,
+            po.office_code,
+            po.name,
+            po.latitude,
+            po.longitude,
+            po.created_at,
+            po.updated_at,
+            COUNT(cs.id)::BIGINT AS stop_ref_count
+        FROM post_offices po
+        LEFT JOIN contract_stops cs ON cs.post_office_id = po.id
+        WHERE ($1 = '' OR po.office_code ILIKE $2 OR po.name ILIKE $2)
+        GROUP BY po.id
+        ORDER BY po.office_code ASC
+        "#,
+    )
+    .bind(&q)
+    .bind(&pattern)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| AppError::from_sqlx(e, "list post offices"))?;
+
+    Ok(Json(rows))
+}
+
+pub async fn create_post_office(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Json(payload): Json<PostOfficePayload>,
+) -> Result<(StatusCode, Json<PostOfficeRow>), AppError> {
+    require_editor(&user)?;
+    validate_post_office(&payload)?;
+
+    let row = sqlx::query_as::<_, PostOfficeRow>(
+        r#"
+        INSERT INTO post_offices (office_code, name, latitude, longitude)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id, office_code, name, latitude, longitude, created_at, updated_at, 0::BIGINT AS stop_ref_count
+        "#,
+    )
+    .bind(payload.office_code.trim())
+    .bind(payload.name.trim())
+    .bind(payload.latitude)
+    .bind(payload.longitude)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| AppError::from_sqlx(e, "create post office"))?;
+
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+pub async fn update_post_office(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<PostOfficePayload>,
+) -> Result<Json<PostOfficeRow>, AppError> {
+    require_editor(&user)?;
+    validate_post_office(&payload)?;
+
+    let row = sqlx::query_as::<_, PostOfficeRow>(
+        r#"
+        UPDATE post_offices
+        SET office_code = $2, name = $3, latitude = $4, longitude = $5
+        WHERE id = $1
+        RETURNING
+            id,
+            office_code,
+            name,
+            latitude,
+            longitude,
+            created_at,
+            updated_at,
+            (SELECT COUNT(*)::BIGINT FROM contract_stops cs WHERE cs.post_office_id = post_offices.id) AS stop_ref_count
+        "#,
+    )
+    .bind(id)
+    .bind(payload.office_code.trim())
+    .bind(payload.name.trim())
+    .bind(payload.latitude)
+    .bind(payload.longitude)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| AppError::from_sqlx(e, "update post office"))?
+    .ok_or_else(|| AppError::NotFound("ไม่พบที่ทำการไปรษณีย์".to_string()))?;
+
+    Ok(Json(row))
+}
+
+pub async fn delete_post_office(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, AppError> {
+    require_editor(&user)?;
+
+    let ref_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::BIGINT FROM contract_stops WHERE post_office_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| AppError::from_sqlx(e, "check post office refs"))?;
+
+    if ref_count > 0 {
+        return Err(AppError::Conflict(format!(
+            "ไม่สามารถลบที่ทำการไปรษณีย์นี้ได้ เนื่องจากถูกอ้างอิงในจุดจอดสัญญาจำนวน {ref_count} รายการ"
+        )));
+    }
+
+    let result = sqlx::query("DELETE FROM post_offices WHERE id = $1")
+        .bind(id)
+        .execute(&state.db)
+        .await
+        .map_err(|e| AppError::from_sqlx(e, "delete post office"))?;
+
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("ไม่พบที่ทำการไปรษณีย์".to_string()));
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
