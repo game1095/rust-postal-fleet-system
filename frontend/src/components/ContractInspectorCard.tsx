@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  Banknote,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -8,12 +9,12 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Printer,
+  Route,
   Truck,
   X,
 } from "lucide-react";
 import type { ContractDetail, StopDirection } from "../types";
 import {
-  formatDateThaiShort,
   formatMoney,
   formatNumber,
   formatTimeShort,
@@ -752,48 +753,69 @@ export function ContractInspectorCard({
             </div>
 
             {/* #2 Vehicles */}
-            <div style={{ marginBottom: 14 }}>
+            <div style={{ marginBottom: 16 }}>
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
                   gap: 6,
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: 700,
                   color: "#1D2B44",
-                  marginBottom: 6,
+                  marginBottom: 8,
                 }}
               >
                 <Truck size={14} color="#E30613" />
                 <span>ยานพาหนะประจำเส้นทาง ({contract.vehicle_count} คัน)</span>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {contract.vehicles.length === 0 ? (
-                  <span style={{ fontSize: 12, color: "#71717A" }}>
-                    ยังไม่ระบุทะเบียนรถ
-                  </span>
-                ) : (
-                  contract.vehicles.map((v, idx) => (
+              {contract.vehicles.length === 0 ? (
+                <div
+                  style={{
+                    border: "1.5px dashed #1D2B44",
+                    borderRadius: 4,
+                    background: "#F4EFE6",
+                    padding: "8px 10px",
+                    fontSize: 12,
+                    color: "#71717A",
+                  }}
+                >
+                  ยังไม่ระบุทะเบียนรถ
+                </div>
+              ) : (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      contract.vehicles.length === 1
+                        ? "1fr"
+                        : "repeat(2, minmax(0, 1fr))",
+                    gap: 8,
+                  }}
+                >
+                  {contract.vehicles.map((v, idx) => (
                     <div
                       key={v.id ?? idx}
                       style={{
                         border: "1.5px solid #1D2B44",
-                        borderTop: "3px solid #E30613",
-                        borderRadius: 3,
+                        borderTop: "3.5px solid #E30613",
+                        borderRadius: 4,
                         background: "#FFFDF9",
-                        padding: "4px 9px",
+                        padding: "6px 10px",
                         display: "flex",
                         flexDirection: "column",
-                        boxShadow: "1.5px 1.5px 0 #1D2B44",
-                        minWidth: 112,
+                        boxShadow: "2px 2px 0 #1D2B44",
+                        minWidth: 0,
                       }}
                     >
                       <span
                         className="mono-num"
                         style={{
-                          fontSize: 12.5,
+                          fontSize: 13,
                           fontWeight: 700,
                           color: "#1D2B44",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
                         }}
                       >
                         {v.license_plate}
@@ -801,119 +823,195 @@ export function ContractInspectorCard({
                       {v.vehicle_type && (
                         <span
                           style={{
-                            fontSize: 10.5,
+                            fontSize: 11,
                             color: "#52525B",
                             borderTop: "1px dashed #D6D3CE",
-                            marginTop: 2,
-                            paddingTop: 2,
+                            marginTop: 4,
+                            paddingTop: 3,
                           }}
                         >
                           {v.vehicle_type}
                         </span>
                       )}
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* #3 Contract & Budget Summary (Compact Secondary Info) */}
+            {/* #3 Budget & Distance Postal Ticket (no contract duration) */}
             <div>
               <div
                 style={{
-                  fontSize: 12,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 12.5,
                   fontWeight: 700,
                   color: "#1D2B44",
-                  marginBottom: 6,
+                  marginBottom: 8,
                 }}
               >
-                ข้อมูลสัญญาและงบประมาณ
+                <Banknote size={14} color="#E30613" />
+                <span>ข้อมูลสัญญาและงบประมาณ</span>
               </div>
+
               <div
                 style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 6,
+                  border: "2px solid #1D2B44",
+                  borderRadius: 4,
+                  background: "#FFFDF9",
+                  boxShadow: "3px 3px 0 #1D2B44",
+                  overflow: "hidden",
                 }}
               >
+                {/* Top 2-column perforated fee strip */}
                 <div
                   style={{
-                    border: "1.5px solid #1D2B44",
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: "11px 12px",
+                      background: "#FFFDF9",
+                      borderRight: "1.5px dashed #1D2B44",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 3,
+                      minWidth: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "#52525B",
+                      }}
+                    >
+                      ค่าจ้าง / เดือน
+                    </span>
+                    <span
+                      className="mono-num"
+                      style={{
+                        fontSize: 16.5,
+                        fontWeight: 800,
+                        color: "#1D2B44",
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      ฿{formatMoney(contract.monthly_fee)}
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: "11px 12px",
+                      background: "#FFF3D1",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 3,
+                      minWidth: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "#52525B",
+                      }}
+                    >
+                      รวมตลอดสัญญา
+                    </span>
+                    <span
+                      className="mono-num"
+                      style={{
+                        fontSize: 16.5,
+                        fontWeight: 800,
+                        color: "#E30613",
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      ฿{formatMoney(contract.total_contract_fee)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Bottom full-width round-trip distance strip */}
+                <div
+                  style={{
+                    borderTop: "1.5px dashed #1D2B44",
                     background: "#F4EFE6",
-                    padding: "6px 9px",
-                    borderRadius: 3,
+                    padding: "10px 12px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap",
                   }}
                 >
-                  <div style={{ fontSize: 10.5, color: "#52525B", fontWeight: 600 }}>
-                    ค่าจ้าง / เดือน
-                  </div>
                   <div
-                    className="mono-num"
-                    style={{ fontSize: 14.5, fontWeight: 700, color: "#1D2B44" }}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
                   >
-                    ฿{formatMoney(contract.monthly_fee)}
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 4,
+                        border: "1.5px solid #1D2B44",
+                        background: "#FFFDF9",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Route size={14} color="#1D2B44" />
+                    </span>
+                    <div style={{ lineHeight: 1.2 }}>
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          color: "#52525B",
+                        }}
+                      >
+                        ระยะทางไป-กลับ
+                      </div>
+                      <div
+                        className="mono-num"
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 800,
+                          color: "#1D2B44",
+                        }}
+                      >
+                        {formatNumber(contract.daily_distance_km)} กม./วัน
+                      </div>
+                    </div>
                   </div>
-                </div>
 
-                <div
-                  style={{
-                    border: "1.5px solid #1D2B44",
-                    background: "#FFF3D1",
-                    padding: "6px 9px",
-                    borderRadius: 3,
-                  }}
-                >
-                  <div style={{ fontSize: 10.5, color: "#52525B", fontWeight: 600 }}>
-                    ตลอดอายุสัญญา ({contract.total_months} ด.)
-                  </div>
-                  <div
+                  <span
                     className="mono-num"
-                    style={{ fontSize: 14.5, fontWeight: 700, color: "#E30613" }}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#1D2B44",
+                      background: "#FFFDF9",
+                      border: "1.5px solid #1D2B44",
+                      borderRadius: 3,
+                      padding: "3px 8px",
+                      whiteSpace: "nowrap",
+                    }}
                   >
-                    ฿{formatMoney(contract.total_contract_fee)}
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    border: "1.5px solid #1D2B44",
-                    background: "#FFFFFF",
-                    padding: "6px 9px",
-                    borderRadius: 3,
-                  }}
-                >
-                  <div style={{ fontSize: 10.5, color: "#52525B", fontWeight: 600 }}>
-                    ระยะเวลาสัญญา
-                  </div>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "#1D2B44" }}>
-                    {contract.duration_years} ปี {contract.duration_months} เดือน
-                  </div>
-                  <div className="mono-num" style={{ fontSize: 10.5, color: "#52525B" }}>
-                    {formatDateThaiShort(contract.start_date)} –{" "}
-                    {formatDateThaiShort(contract.end_date)}
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    border: "1.5px solid #1D2B44",
-                    background: "#FFFFFF",
-                    padding: "6px 9px",
-                    borderRadius: 3,
-                  }}
-                >
-                  <div style={{ fontSize: 10.5, color: "#52525B", fontWeight: 600 }}>
-                    ระยะทางไป-กลับ
-                  </div>
-                  <div
-                    className="mono-num"
-                    style={{ fontSize: 12.5, fontWeight: 700, color: "#1D2B44" }}
-                  >
-                    {formatNumber(contract.daily_distance_km)} กม./วัน
-                  </div>
-                  <div className="mono-num" style={{ fontSize: 10.5, color: "#52525B" }}>
                     {formatNumber(contract.monthly_distance_km)} กม./เดือน (×30)
-                  </div>
+                  </span>
                 </div>
               </div>
             </div>
