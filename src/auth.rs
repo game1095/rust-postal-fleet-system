@@ -22,7 +22,7 @@ use crate::{
     handlers::audit::{log_audit, log_security_event},
     models::{AuthUser, UserRole},
     security::extract_client_ip,
-    state::AppState,
+    state::{AppState, MAX_FAILED_LOGIN_ATTEMPTS, MAX_FAILED_LOGIN_ATTEMPTS_PER_IP},
 };
 
 pub const SESSION_COOKIE_NAME: &str = "postal_session";
@@ -43,6 +43,8 @@ fn dummy_password_hash() -> &'static str {
 pub struct LoginPayload {
     pub username: String,
     pub password: String,
+    #[serde(default)]
+    pub remember_me: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -113,10 +115,14 @@ fn client_rate_limit_key(
     format!("{client_ip}:{}", username.to_lowercase())
 }
 
-fn build_session_cookie(token: &str, max_age_secs: i64, secure: bool) -> HeaderValue {
+fn build_session_cookie(token: &str, max_age_secs: Option<i64>, secure: bool) -> HeaderValue {
     let secure_attr = if secure { "; Secure" } else { "" };
+    let max_age_attr = match max_age_secs {
+        Some(secs) => format!("; Max-Age={secs}"),
+        None => String::new(),
+    };
     let val = format!(
-        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age_secs}{secure_attr}"
+        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/{max_age_attr}{secure_attr}"
     );
     HeaderValue::from_str(&val).expect("valid cookie header")
 }
@@ -178,7 +184,7 @@ pub async fn login(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(payload): Json<LoginPayload>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<Response, AppError> {
     let username = payload.username.trim();
     if username.is_empty() || payload.password.is_empty() {
         return Err(AppError::BadRequest(
@@ -201,13 +207,25 @@ pub async fn login(
         .take(250)
         .collect();
 
+    let ip_rate_key = format!("ip:{client_ip}");
     let rate_key = client_rate_limit_key(
         &headers,
         addr.ip(),
         state.security.trust_proxy(),
         username,
     );
-    if state.login_limiter.check_limited(&rate_key) {
+    let user_limited = state
+        .login_limiter
+        .check_limited_secs(&rate_key, MAX_FAILED_LOGIN_ATTEMPTS);
+    let ip_limited = state
+        .login_limiter
+        .check_limited_secs(&ip_rate_key, MAX_FAILED_LOGIN_ATTEMPTS_PER_IP);
+    if let Some(retry_after_secs) = user_limited.or(ip_limited) {
+        let limit_reason = if ip_limited.is_some() && user_limited.is_none() {
+            "IP_SPRAY_RATE_LIMITED"
+        } else {
+            "RATE_LIMITED"
+        };
         if state.security.should_log_audit(&format!("LOGIN_RL:{client_ip}:{username}")) {
             let db = state.db.clone();
             let ip_c = client_ip.clone();
@@ -219,14 +237,23 @@ pub async fn login(
                     "LOGIN_FAILED",
                     &ip_c,
                     &format!("ระงับการเข้าสู่ระบบชั่วคราว (ลองผิดหลายครั้ง) บัญชี {uname_c} จาก IP {ip_c}"),
-                    Some(json!({ "username": uname_c, "ip": ip_c, "user_agent": ua_c, "reason": "RATE_LIMITED" })),
+                    Some(json!({ "username": uname_c, "ip": ip_c, "user_agent": ua_c, "reason": limit_reason })),
                 )
                 .await;
             });
         }
-        return Err(AppError::TooManyRequests(
-            "พยายามเข้าสู่ระบบผิดพลาดหลายครั้ง กรุณารอ 5 นาทีแล้วลองใหม่อีกครั้ง".to_string(),
-        ));
+        let msg = "พยายามเข้าสู่ระบบผิดพลาดหลายครั้ง กรุณารอสักครู่แล้วลองใหม่อีกครั้ง";
+        let retry_header = HeaderValue::from_str(&retry_after_secs.to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("300"));
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_header)],
+            Json(json!({
+                "error": msg,
+                "retry_after_secs": retry_after_secs,
+            })),
+        )
+            .into_response());
     }
 
     let maybe_user = sqlx::query_as::<_, UserCredentialsRow>(
@@ -241,6 +268,7 @@ pub async fn login(
         // Constant-time mitigation against username enumeration
         let _ = verify_password(&payload.password, dummy_password_hash());
         state.login_limiter.record_failure(&rate_key);
+        state.login_limiter.record_failure(&ip_rate_key);
         if state.security.should_log_audit(&format!("LOGIN_FAIL:{client_ip}:{username}")) {
             let db = state.db.clone();
             let ip_c = client_ip.clone();
@@ -270,6 +298,7 @@ pub async fn login(
 
     if !verify_password(&payload.password, &user.password_hash) {
         state.login_limiter.record_failure(&rate_key);
+        state.login_limiter.record_failure(&ip_rate_key);
         let auth_user_for_log = AuthUser {
             id: user.id,
             username: user.username.clone(),
@@ -300,7 +329,11 @@ pub async fn login(
     let mut raw_bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw_bytes);
     let token = hex::encode(raw_bytes);
-    let expires_at = Utc::now() + Duration::days(7);
+    let (expires_at, cookie_max_age) = if payload.remember_me {
+        (Utc::now() + Duration::days(7), Some(60 * 60 * 24 * 7))
+    } else {
+        (Utc::now() + Duration::hours(12), None)
+    };
 
     sqlx::query(
         r#"
@@ -317,7 +350,7 @@ pub async fn login(
     .await
     .map_err(|e| AppError::from_sqlx(e, "create session"))?;
 
-    let cookie = build_session_cookie(&token, 60 * 60 * 24 * 7, is_https(&headers));
+    let cookie = build_session_cookie(&token, cookie_max_age, is_https(&headers));
     let auth_user = AuthUser {
         id: user.id,
         username: user.username,
@@ -331,7 +364,7 @@ pub async fn login(
         "AUTH",
         Some(&client_ip),
         &format!("เข้าสู่ระบบสำเร็จจาก IP {client_ip}"),
-        Some(json!({ "ip": client_ip, "user_agent": user_agent })),
+        Some(json!({ "ip": client_ip, "user_agent": user_agent, "remember_me": payload.remember_me })),
     )
     .await;
 
@@ -339,7 +372,8 @@ pub async fn login(
         StatusCode::OK,
         [(header::SET_COOKIE, cookie)],
         Json(auth_user),
-    ))
+    )
+        .into_response())
 }
 
 pub async fn logout(
@@ -371,7 +405,7 @@ pub async fn logout(
         }
     }
 
-    let cookie = build_session_cookie("", 0, is_https(&headers));
+    let cookie = build_session_cookie("", Some(0), is_https(&headers));
     Ok((
         StatusCode::OK,
         [(header::SET_COOKIE, cookie)],

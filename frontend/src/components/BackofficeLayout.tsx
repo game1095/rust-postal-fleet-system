@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   Building2,
@@ -30,6 +30,7 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 const IDLE_WARNING_SECS = 120; // warn 2 minutes before auto-logout
 
 export function BackofficeLayout({ user, onLogout, children }: Props) {
+  const location = useLocation();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [pwModalOpen, setPwModalOpen] = useState(false);
@@ -83,7 +84,10 @@ export function BackofficeLayout({ user, onLogout, children }: Props) {
             // ignore network error on expired session
           } finally {
             onLogout();
-            navigate("/backoffice/login", { replace: true });
+            navigate("/backoffice/login?reason=idle", {
+              replace: true,
+              state: { from: location.pathname + location.search },
+            });
             void swal.info(
               "ออกจากระบบอัตโนมัติ",
               "ไม่มีการใช้งานระบบต่อเนื่องเกิน 30 นาที ระบบจึงตัดการเชื่อมต่อเพื่อความปลอดภัย กรุณาเข้าสู่ระบบใหม่อีกครั้ง"

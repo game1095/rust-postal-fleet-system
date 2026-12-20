@@ -69,6 +69,7 @@ pub fn build_router(state: AppState, frontend_dist: PathBuf) -> Router {
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let api_router = Router::new()
+        .route("/health", get(|| async { Json(json!({ "status": "ok" })) }))
         .route("/security/handshake", get(client_handshake))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))

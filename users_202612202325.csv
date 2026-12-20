@@ -1,0 +1,4 @@
+"id","username","password_hash","role","created_at","updated_at"
+"125f9c8a-e650-4282-a9d6-2d40d43632b5",admin,"$argon2id$v=19$m=19456,t=2,p=1$5eGC/+1vmArrIcpsWv8dPw$CtdLeVvlgJUA0pkTYYmlLH5vCbX9H1VvrMben6mL9hs",ADMIN,2026-12-09 20:14:24.739 +0700,2026-12-09 20:14:24.739 +0700
+"88bba308-a5d8-4717-a9ba-9cc4b9608855",operator,"$argon2id$v=19$m=19456,t=2,p=1$lUGBe/NBp2DCNbgMFPRkzw$wpuPSCdwU6HyKu7JTCJ0LNAvCKqUkZ12TK+5IWVt8as",OPERATOR,2026-12-09 20:14:25.413 +0700,2026-12-09 20:14:25.413 +0700
+fc680adc-a554-4dae-8ec5-f0ab4c9e630c,viewer,"$argon2id$v=19$m=19456,t=2,p=1$FQfKBPNsPBSZUKpZkPx5Dw$sW7v3CPth31V0qvpvAqk/ewvbbP8FEPyqroxZ/9ERUE",VIEWER,2026-12-09 20:14:26.071 +0700,2026-12-09 20:14:26.071 +0700

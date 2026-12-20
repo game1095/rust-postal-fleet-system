@@ -80,6 +80,18 @@ async function ensureClientBundle(
   return inflightHandshake;
 }
 
+export class ApiError extends Error {
+  status: number;
+  retryAfterSecs?: number;
+
+  constructor(message: string, status: number, retryAfterSecs?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.retryAfterSecs = retryAfterSecs;
+  }
+}
+
 async function request<T>(
   url: string,
   init?: RequestInit,
@@ -134,21 +146,30 @@ async function request<T>(
   }
 
   if (!res.ok) {
-    const msg =
-      (data as { error?: string } | null)?.error ??
-      `Request failed (${res.status})`;
-    throw new Error(msg);
+    const parsed = data as { error?: string; retry_after_secs?: number } | null;
+    const msg = parsed?.error ?? `Request failed (${res.status})`;
+    const headerRetry = Number(res.headers.get("retry-after") ?? "");
+    const retryAfterSecs =
+      typeof parsed?.retry_after_secs === "number" && parsed.retry_after_secs > 0
+        ? parsed.retry_after_secs
+        : Number.isFinite(headerRetry) && headerRetry > 0
+        ? headerRetry
+        : undefined;
+    throw new ApiError(msg, res.status, retryAfterSecs);
   }
 
   return data as T;
 }
 
 export const api = {
+  // Health
+  healthCheck: () => request<{ status: string }>("/api/health"),
+
   // Auth
-  login: (username: string, password: string) =>
+  login: (username: string, password: string, rememberMe = false) =>
     request<AuthUser>("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, remember_me: rememberMe }),
     }),
   logout: () =>
     request<{ ok: boolean }>("/api/auth/logout", {

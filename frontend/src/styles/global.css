@@ -562,18 +562,23 @@ body,
 /* Responsive Split Layouts */
 .bo-login-split {
   display: flex;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   width: 100%;
+  overflow: hidden;
   background: #ffffff;
 }
 
 .bo-login-form-col {
   flex: 0 0 40%;
-  min-width: 340px;
-  max-width: 520px;
+  min-width: 360px;
+  max-width: 500px;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
   background: #ffffff;
   border-right: 1px solid var(--bo-border);
-  padding: 40px 44px;
+  padding: 24px 40px 20px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -581,13 +586,15 @@ body,
 
 .bo-login-blueprint-col {
   flex: 1;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   background: #18181b;
   position: relative;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 36px;
+  padding: 20px;
   color: #e4e4e7;
 }
 

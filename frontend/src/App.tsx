@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import { api } from "./api";
 import { BackofficeLayout } from "./components/BackofficeLayout";
 import { SwalHost } from "./components/SwalHost";
@@ -14,7 +20,20 @@ import { RoutesPage } from "./pages/RoutesPage";
 import { UsersPage } from "./pages/UsersPage";
 import type { AuthUser } from "./types";
 
+function getSafeBackofficeRedirect(from: unknown): string {
+  if (
+    typeof from === "string" &&
+    from.startsWith("/backoffice/") &&
+    !from.startsWith("//") &&
+    !from.startsWith("/backoffice/login")
+  ) {
+    return from;
+  }
+  return "/backoffice/routes";
+}
+
 function BackofficeShell() {
+  const location = useLocation();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState(true);
 
@@ -54,13 +73,25 @@ function BackofficeShell() {
     );
   }
 
+  const loginRedirect = (
+    <Navigate
+      to="/backoffice/login"
+      replace
+      state={{ from: location.pathname + location.search }}
+    />
+  );
+
+  const authedRedirectTarget = getSafeBackofficeRedirect(
+    (location.state as { from?: unknown } | null)?.from
+  );
+
   return (
     <Routes>
       <Route
         path="login"
         element={
           user ? (
-            <Navigate to="/backoffice/routes" replace />
+            <Navigate to={authedRedirectTarget} replace />
           ) : (
             <LoginPage onLoginSuccess={(u) => setUser(u)} />
           )
@@ -74,7 +105,7 @@ function BackofficeShell() {
               <RoutesPage user={user} />
             </BackofficeLayout>
           ) : (
-            <Navigate to="/backoffice/login" replace />
+            loginRedirect
           )
         }
       />
@@ -86,7 +117,7 @@ function BackofficeShell() {
               <ContractsSummaryPage />
             </BackofficeLayout>
           ) : (
-            <Navigate to="/backoffice/login" replace />
+            loginRedirect
           )
         }
       />
@@ -98,7 +129,7 @@ function BackofficeShell() {
               <PostOfficesPage user={user} />
             </BackofficeLayout>
           ) : (
-            <Navigate to="/backoffice/login" replace />
+            loginRedirect
           )
         }
       />
@@ -110,7 +141,7 @@ function BackofficeShell() {
               <AnalyticsPage />
             </BackofficeLayout>
           ) : (
-            <Navigate to="/backoffice/login" replace />
+            loginRedirect
           )
         }
       />
@@ -122,7 +153,7 @@ function BackofficeShell() {
               <UsersPage user={user} />
             </BackofficeLayout>
           ) : (
-            <Navigate to="/backoffice/login" replace />
+            loginRedirect
           )
         }
       />
@@ -134,7 +165,7 @@ function BackofficeShell() {
               <AuditLogsPage />
             </BackofficeLayout>
           ) : (
-            <Navigate to="/backoffice/login" replace />
+            loginRedirect
           )
         }
       />
@@ -146,7 +177,7 @@ function BackofficeShell() {
               <DataQualityPage />
             </BackofficeLayout>
           ) : (
-            <Navigate to="/backoffice/login" replace />
+            loginRedirect
           )
         }
       />
