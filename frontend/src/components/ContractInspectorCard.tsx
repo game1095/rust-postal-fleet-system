@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   Clock,
   FileText,
   MapPin,
+  PanelRightClose,
+  PanelRightOpen,
+  Printer,
   Truck,
   X,
 } from "lucide-react";
@@ -14,7 +17,9 @@ import {
   formatMoney,
   formatNumber,
   formatTimeShort,
+  groupStopsBySchedule,
 } from "../utils/contractCalc";
+import { printContractTimetable } from "../utils/printTimetable";
 
 export interface SelectedRouteTabItem {
   contract_id: string;
@@ -23,35 +28,81 @@ export interface SelectedRouteTabItem {
   color?: string;
 }
 
+export interface HoveredStopTarget {
+  post_office_id: string;
+  office_name: string;
+  latitude: number;
+  longitude: number;
+}
+
 interface Props {
   contract: ContractDetail | null;
   loading: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   activeContractId?: string | null;
+  activeScheduleNo?: number | null;
+  onSelectScheduleNo?: (scheduleNo: number) => void;
   selectedRoutes?: SelectedRouteTabItem[];
   onSelectRoute?: (contractId: string) => void;
   onClose: () => void;
   onFlyToStop: (lat: number, lng: number) => void;
+  onHoverStop?: (stop: HoveredStopTarget | null) => void;
 }
 
 export function ContractInspectorCard({
   contract,
   loading,
+  collapsed = false,
+  onToggleCollapse,
   activeContractId,
+  activeScheduleNo,
+  onSelectScheduleNo,
   selectedRoutes,
   onSelectRoute,
   onClose,
   onFlyToStop,
+  onHoverStop,
 }: Props) {
   const [direction, setDirection] = useState<StopDirection>("OUTBOUND");
+  const [internalScheduleNo, setInternalScheduleNo] = useState<number>(1);
+
+  const scheduleGroups = useMemo(
+    () => (contract ? groupStopsBySchedule(contract.stops) : []),
+    [contract]
+  );
 
   useEffect(() => {
     if (!contract) return;
-    const hasOut = contract.stops.some((s) => s.direction === "OUTBOUND");
-    const hasIn = contract.stops.some((s) => s.direction === "INBOUND");
+    const first = scheduleGroups[0];
+    const nextSchedNo = first?.schedule_no ?? 1;
+    setInternalScheduleNo(nextSchedNo);
+    onSelectScheduleNo?.(nextSchedNo);
+    const hasOut = (first?.outbound.length ?? 0) > 0;
+    const hasIn = (first?.inbound.length ?? 0) > 0;
     setDirection(hasOut || !hasIn ? "OUTBOUND" : "INBOUND");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contract]);
 
   if (!contract && !loading) return null;
+
+  const currentScheduleNo = activeScheduleNo ?? internalScheduleNo;
+  const activeScheduleGroup =
+    scheduleGroups.find((g) => g.schedule_no === currentScheduleNo) ??
+    scheduleGroups[0];
+
+  const handleChooseSchedule = (num: number) => {
+    setInternalScheduleNo(num);
+    onSelectScheduleNo?.(num);
+    const target = scheduleGroups.find((g) => g.schedule_no === num);
+    if (target) {
+      if (direction === "OUTBOUND" && target.outbound.length === 0 && target.inbound.length > 0) {
+        setDirection("INBOUND");
+      } else if (direction === "INBOUND" && target.inbound.length === 0 && target.outbound.length > 0) {
+        setDirection("OUTBOUND");
+      }
+    }
+  };
 
   const currentRouteId = activeContractId ?? contract?.id ?? null;
   const routeList = selectedRoutes ?? [];
@@ -68,11 +119,100 @@ export function ContractInspectorCard({
     onSelectRoute?.(routeList[nextIdx].contract_id);
   };
 
-  const stops = contract
-    ? contract.stops
-        .filter((s) => s.direction === direction)
-        .sort((a, b) => a.stop_order - b.stop_order)
+  const stops = activeScheduleGroup
+    ? direction === "OUTBOUND"
+      ? activeScheduleGroup.outbound
+      : activeScheduleGroup.inbound
     : [];
+
+  // Docked slim right-edge pill when collapsed so user can pan the full map freely
+  if (collapsed) {
+    const activeTab = routeList.find((sr) => sr.contract_id === currentRouteId);
+    const labelCode = activeTab?.route_code ?? contract?.route_code ?? "";
+    const labelName = activeTab?.route_name ?? contract?.route_name ?? "รายละเอียดสัญญา";
+    return (
+      <div
+        className="diorama-panel"
+        style={{
+          position: "fixed",
+          top: 74,
+          right: 16,
+          zIndex: 30,
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "6px 8px 6px 10px",
+          maxWidth: "min(320px, calc(100vw - 32px))",
+        }}
+      >
+        <span
+          style={{
+            width: 10,
+            height: 10,
+            borderRadius: "50%",
+            background: currentRouteColor,
+            border: "1.5px solid #1D2B44",
+            flexShrink: 0,
+          }}
+        />
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          style={{
+            border: "none",
+            background: "transparent",
+            padding: 0,
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            color: "#1D2B44",
+            fontFamily: "var(--font-thai)",
+            fontSize: 12.5,
+            fontWeight: 700,
+            minWidth: 0,
+          }}
+          title="กางแผงรายละเอียดสัญญา"
+        >
+          {labelCode && (
+            <span className="mono-num" style={{ color: "#E30613", flexShrink: 0 }}>
+              [{labelCode}]
+            </span>
+          )}
+          <span
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {labelName}
+          </span>
+          <PanelRightOpen size={15} style={{ flexShrink: 0 }} />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onHoverStop?.(null);
+            onClose();
+          }}
+          style={{
+            border: "none",
+            borderLeft: "1px solid #E7E0D3",
+            background: "transparent",
+            padding: "2px 2px 2px 6px",
+            cursor: "pointer",
+            color: "#71717A",
+            display: "inline-flex",
+            alignItems: "center",
+          }}
+          title="ปิดแผงข้อมูล"
+        >
+          <X size={14} />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <aside
@@ -263,15 +403,35 @@ export function ContractInspectorCard({
                   {contract.route_code}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="diorama-btn"
-                style={{ padding: "3px 6px", boxShadow: "2px 2px 0 #1D2B44" }}
-                title="ปิดแผงข้อมูล"
-              >
-                <X size={15} />
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                {onToggleCollapse && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onHoverStop?.(null);
+                      onToggleCollapse();
+                    }}
+                    className="diorama-btn"
+                    style={{ padding: "3px 7px", boxShadow: "2px 2px 0 #1D2B44", fontSize: 11.5 }}
+                    title="ซ่อนแผงชั่วคราวเพื่อดูแผนที่เต็มจอ"
+                  >
+                    <PanelRightClose size={14} />
+                    <span>ซ่อนแผง</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onHoverStop?.(null);
+                    onClose();
+                  }}
+                  className="diorama-btn"
+                  style={{ padding: "3px 6px", boxShadow: "2px 2px 0 #1D2B44" }}
+                  title="ปิดแผงข้อมูล"
+                >
+                  <X size={15} />
+                </button>
+              </div>
             </div>
 
             <h2
@@ -336,7 +496,12 @@ export function ContractInspectorCard({
                   }}
                 >
                   <Clock size={15} color="#E30613" />
-                  <span>ตารางเวลาเข้า–ออก ({stops.length} จุด)</span>
+                  <span>
+                    ตารางเวลาเข้า–ออก ({stops.length} จุด)
+                    {scheduleGroups.length > 1
+                      ? ` · ${scheduleGroups.length} ตาราง`
+                      : ""}
+                  </span>
                 </div>
                 <div style={{ display: "flex", gap: 4 }}>
                   <button
@@ -373,6 +538,47 @@ export function ContractInspectorCard({
                   </button>
                 </div>
               </div>
+
+              {/* Multi-Schedule Selector Strip when contract has > 1 schedule */}
+              {scheduleGroups.length > 1 && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 5,
+                    marginBottom: 8,
+                    padding: "6px 8px",
+                    background: "#F4EFE6",
+                    border: "1.5px solid #1D2B44",
+                    borderRadius: 4,
+                  }}
+                >
+                  {scheduleGroups.map((g) => {
+                    const isActive =
+                      activeScheduleGroup?.schedule_no === g.schedule_no;
+                    return (
+                      <button
+                        key={g.schedule_no}
+                        type="button"
+                        onClick={() => handleChooseSchedule(g.schedule_no)}
+                        style={{
+                          padding: "3px 9px",
+                          borderRadius: 3,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          fontFamily: "var(--font-thai)",
+                          cursor: "pointer",
+                          border: `1.5px solid ${isActive ? "#1D2B44" : "#C8B9A0"}`,
+                          background: isActive ? "#1D2B44" : "#FFFDF9",
+                          color: isActive ? "#FFFFFF" : "#1D2B44",
+                        }}
+                      >
+                        {g.schedule_name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div
                 style={{
@@ -436,6 +642,15 @@ export function ContractInspectorCard({
                         key={stop.id ?? `${stop.post_office_id}-${idx}`}
                         type="button"
                         onClick={() => onFlyToStop(stop.latitude, stop.longitude)}
+                        onMouseEnter={() =>
+                          onHoverStop?.({
+                            post_office_id: stop.post_office_id,
+                            office_name: stop.office_name,
+                            latitude: stop.latitude,
+                            longitude: stop.longitude,
+                          })
+                        }
+                        onMouseLeave={() => onHoverStop?.(null)}
                         style={{
                           width: "100%",
                           display: "grid",
@@ -448,7 +663,7 @@ export function ContractInspectorCard({
                           cursor: "pointer",
                           textAlign: "left",
                         }}
-                        title="คลิกเพื่อซูมแผนที่ไปยังที่ทำการนี้"
+                        title="ชี้เพื่อเน้นตำแหน่ง · คลิกเพื่อซูมไปยังที่ทำการนี้"
                       >
                         <span
                           className="mono-num"
@@ -704,21 +919,33 @@ export function ContractInspectorCard({
             </div>
           </div>
 
-          {/* Footer PDF Button */}
+          {/* Footer Print Timetable + PDF Button */}
           <div
             style={{
               padding: "12px 16px",
               borderTop: "2px solid #1D2B44",
               background: "#F4EFE6",
+              display: "flex",
+              gap: 8,
             }}
           >
+            <button
+              type="button"
+              onClick={() => printContractTimetable(contract)}
+              className="diorama-btn"
+              style={{ flex: "0 0 auto", padding: "8px 12px" }}
+              title="พิมพ์ใบตารางเวลาเดินรถขนาด A4"
+            >
+              <Printer size={15} />
+              <span>พิมพ์ A4</span>
+            </button>
             {contract.pdf_url ? (
               <a
                 href={contract.pdf_url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="diorama-btn diorama-btn-red"
-                style={{ width: "100%" }}
+                style={{ flex: 1 }}
               >
                 <FileText size={16} />
                 <span>เปิดดูไฟล์สัญญา PDF</span>
@@ -728,10 +955,10 @@ export function ContractInspectorCard({
                 type="button"
                 disabled
                 className="diorama-btn"
-                style={{ width: "100%", opacity: 0.55, cursor: "not-allowed" }}
+                style={{ flex: 1, opacity: 0.55, cursor: "not-allowed" }}
               >
                 <FileText size={16} />
-                <span>ยังไม่มีไฟล์ PDF แนบในสัญญานี้</span>
+                <span>ยังไม่มีไฟล์ PDF แนบ</span>
               </button>
             )}
           </div>

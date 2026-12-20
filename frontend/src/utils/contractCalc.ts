@@ -108,6 +108,60 @@ function isValidLatLng(lat: number, lng: number): boolean {
   );
 }
 
+export interface ScheduleGroup<T> {
+  schedule_no: number;
+  schedule_name: string;
+  stops: T[];
+  outbound: T[];
+  inbound: T[];
+}
+
+/**
+ * Group contract stops by schedule_no (ascending), sorting each direction by stop_order.
+ */
+export function groupStopsBySchedule<
+  T extends {
+    schedule_no?: number;
+    schedule_name?: string;
+    direction: "OUTBOUND" | "INBOUND";
+    stop_order: number;
+  }
+>(stops: T[]): ScheduleGroup<T>[] {
+  const map = new Map<number, ScheduleGroup<T>>();
+  for (const s of stops) {
+    const num = s.schedule_no && s.schedule_no >= 1 ? s.schedule_no : 1;
+    const defaultName = `ตารางที่ ${num}`;
+    const name = s.schedule_name?.trim() || defaultName;
+    let group = map.get(num);
+    if (!group) {
+      group = {
+        schedule_no: num,
+        schedule_name: name,
+        stops: [],
+        outbound: [],
+        inbound: [],
+      };
+      map.set(num, group);
+    } else if (group.schedule_name === defaultName && name !== defaultName) {
+      group.schedule_name = name;
+    }
+    group.stops.push(s);
+    if (s.direction === "OUTBOUND") {
+      group.outbound.push(s);
+    } else {
+      group.inbound.push(s);
+    }
+  }
+  const result = Array.from(map.values()).sort(
+    (a, b) => a.schedule_no - b.schedule_no
+  );
+  for (const g of result) {
+    g.outbound.sort((a, b) => a.stop_order - b.stop_order);
+    g.inbound.sort((a, b) => a.stop_order - b.stop_order);
+  }
+  return result;
+}
+
 export const EMPLOYER_PRESETS = [
   "ศป.นครสวรรค์",
   "ศป.พิษณุโลก",

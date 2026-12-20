@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     auth::require_editor,
     error::AppError,
-    handlers::contracts::fetch_contract_detail,
+    handlers::{audit::log_audit, contracts::fetch_contract_detail},
     models::{
         AuthUser, CareerSummary, ContractDetailResponse, CreateRoutePayload, RouteHistoryResponse,
         RouteListItem, UpdateRoutePayload,
@@ -48,6 +48,14 @@ pub async fn list_routes(
                 ),
                 ARRAY[]::TEXT[]
             ) AS vehicle_plates,
+            COALESCE(
+                (
+                    SELECT ARRAY_AGG(COALESCE(BTRIM(cv.vehicle_type), '')::TEXT ORDER BY cv.created_at ASC, cv.id ASC)
+                    FROM contract_vehicles cv
+                    WHERE cv.contract_id = r.active_contract_id
+                ),
+                ARRAY[]::TEXT[]
+            ) AS vehicle_types,
             (
                 SELECT COUNT(*)::BIGINT
                 FROM contract_stops cs
@@ -59,11 +67,16 @@ pub async fn list_routes(
                 WHERE cs.contract_id = r.active_contract_id
                   AND (cs.arrival_time IS NOT NULL OR cs.departure_time IS NOT NULL)
             ) AS timed_stop_count,
+            (
+                SELECT COUNT(DISTINCT cs.schedule_no)::BIGINT
+                FROM contract_stops cs
+                WHERE cs.contract_id = r.active_contract_id
+            ) AS schedule_count,
             vcs.daily_distance_km,
             vcs.monthly_distance_km,
             vcs.contract_type,
             vcs.status AS contract_status,
-            vcs.pdf_file_path,
+            (vcs.pdf_file_path IS NOT NULL) AS has_pdf,
             CASE
                 WHEN vcs.end_date IS NOT NULL THEN (vcs.end_date - CURRENT_DATE)::INT
                 ELSE NULL
@@ -87,9 +100,16 @@ pub async fn create_route(
     Json(payload): Json<CreateRoutePayload>,
 ) -> Result<(StatusCode, Json<RouteListItem>), AppError> {
     require_editor(&user)?;
-    if payload.route_code.trim().is_empty() || payload.name.trim().is_empty() {
+    let code = payload.route_code.trim();
+    let name = payload.name.trim();
+    if code.is_empty() || name.is_empty() {
         return Err(AppError::BadRequest(
             "กรุณากรอกรหัสเส้นทางและชื่อเส้นทาง".to_string(),
+        ));
+    }
+    if code.chars().count() > 50 || name.chars().count() > 255 {
+        return Err(AppError::BadRequest(
+            "รหัสเส้นทางต้องไม่เกิน 50 ตัวอักษร และชื่อเส้นทางต้องไม่เกิน 255 ตัวอักษร".to_string(),
         ));
     }
 
@@ -118,13 +138,15 @@ pub async fn create_route(
             NULL::INT AS total_months,
             NULL::INT AS vehicle_count,
             ARRAY[]::TEXT[] AS vehicle_plates,
+            ARRAY[]::TEXT[] AS vehicle_types,
             0::BIGINT AS stop_count,
             0::BIGINT AS timed_stop_count,
+            0::BIGINT AS schedule_count,
             NULL::NUMERIC AS daily_distance_km,
             NULL::NUMERIC AS monthly_distance_km,
             NULL::contract_type AS contract_type,
             NULL::contract_status AS contract_status,
-            NULL::TEXT AS pdf_file_path,
+            FALSE AS has_pdf,
             NULL::INT AS days_remaining,
             0::BIGINT AS history_count
         FROM routes WHERE id = $1
@@ -134,6 +156,18 @@ pub async fn create_route(
     .fetch_one(&state.db)
     .await
     .map_err(|e| AppError::from_sqlx(e, "fetch created route"))?;
+
+    let id_str = created.id.to_string();
+    log_audit(
+        &state.db,
+        &user,
+        "ROUTE_CREATE",
+        "ROUTE",
+        Some(&id_str),
+        &format!("สร้างเส้นทาง [{}] {}", created.route_code, created.name),
+        Some(serde_json::json!({ "route_code": created.route_code, "name": created.name })),
+    )
+    .await;
 
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -145,8 +179,21 @@ pub async fn update_route(
     Json(payload): Json<UpdateRoutePayload>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     require_editor(&user)?;
-    if payload.name.trim().is_empty() {
+    let name = payload.name.trim();
+    if name.is_empty() {
         return Err(AppError::BadRequest("กรุณากรอกชื่อเส้นทาง".to_string()));
+    }
+    if name.chars().count() > 255 {
+        return Err(AppError::BadRequest(
+            "ชื่อเส้นทางต้องไม่เกิน 255 ตัวอักษร".to_string(),
+        ));
+    }
+    if let Some(code) = payload.route_code.as_deref().map(str::trim)
+        && code.chars().count() > 50
+    {
+        return Err(AppError::BadRequest(
+            "รหัสเส้นทางต้องไม่เกิน 50 ตัวอักษร".to_string(),
+        ));
     }
 
     let res = if let Some(code) = payload.route_code.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -168,6 +215,21 @@ pub async fn update_route(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound("ไม่พบเส้นทางขนส่ง".to_string()));
     }
+
+    let id_str = id.to_string();
+    log_audit(
+        &state.db,
+        &user,
+        "ROUTE_UPDATE",
+        "ROUTE",
+        Some(&id_str),
+        &format!("แก้ไขเส้นทางเป็น {}", payload.name.trim()),
+        Some(serde_json::json!({
+            "route_code": payload.route_code,
+            "name": payload.name.trim()
+        })),
+    )
+    .await;
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -240,6 +302,18 @@ pub async fn delete_route(
             }
         }
     }
+
+    let id_str = id.to_string();
+    log_audit(
+        &state.db,
+        &user,
+        "ROUTE_DELETE",
+        "ROUTE",
+        Some(&id_str),
+        &format!("ลบเส้นทางรหัส {id_str} และสัญญาในเส้นทาง"),
+        None,
+    )
+    .await;
 
     Ok(StatusCode::NO_CONTENT)
 }

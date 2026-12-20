@@ -85,13 +85,15 @@ pub struct RouteListItem {
     pub total_months: Option<i32>,
     pub vehicle_count: Option<i32>,
     pub vehicle_plates: Vec<String>,
+    pub vehicle_types: Vec<String>,
     pub stop_count: i64,
     pub timed_stop_count: i64,
+    pub schedule_count: i64,
     pub daily_distance_km: Option<Decimal>,
     pub monthly_distance_km: Option<Decimal>,
     pub contract_type: Option<ContractType>,
     pub contract_status: Option<ContractStatus>,
-    pub pdf_file_path: Option<String>,
+    pub has_pdf: bool,
     pub days_remaining: Option<i32>,
     pub history_count: i64,
 }
@@ -123,6 +125,7 @@ pub struct ContractSummaryRow {
     pub daily_distance_km: Decimal,
     pub employer_name: String,
     pub contract_type: ContractType,
+    #[serde(skip_serializing)]
     pub pdf_file_path: Option<String>,
     pub status: ContractStatus,
     pub replaced_by_contract_id: Option<Uuid>,
@@ -141,6 +144,8 @@ pub struct ContractVehicleRow {
     pub contract_id: Uuid,
     pub license_plate: String,
     pub vehicle_type: Option<String>,
+    pub cargo_volume_m3: Option<Decimal>,
+    pub fuel_consumption_km_per_l: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -152,6 +157,8 @@ pub struct ContractStopDetail {
     pub office_name: String,
     pub latitude: f64,
     pub longitude: f64,
+    pub schedule_no: i32,
+    pub schedule_name: String,
     pub stop_order: i32,
     pub direction: StopDirection,
     pub arrival_time: Option<NaiveTime>,
@@ -189,11 +196,40 @@ pub struct RouteHistoryResponse {
 pub struct VehicleInput {
     pub license_plate: String,
     pub vehicle_type: Option<String>,
+    #[serde(default)]
+    pub cargo_volume_m3: Option<Decimal>,
+    #[serde(default)]
+    pub fuel_consumption_km_per_l: Option<Decimal>,
+}
+
+/// Returns regulatory default (minimum cargo volume in m3, normal-route fuel economy in km/L)
+/// for standard Thailand Post fleet vehicle classes.
+pub fn default_vehicle_specs(vehicle_type: Option<&str>) -> (Option<Decimal>, Option<Decimal>) {
+    let Some(raw) = vehicle_type else {
+        return (None, None);
+    };
+    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    match compact.as_str() {
+        "6ล้อ6ตัน" => (Some(Decimal::new(3974, 2)), Some(Decimal::new(500, 2))),
+        "6ล้อ4ตัน" => (Some(Decimal::new(2257, 2)), Some(Decimal::new(700, 2))),
+        "6ล้อ2ตัน" => (Some(Decimal::new(1152, 2)), Some(Decimal::new(800, 2))),
+        "4ล้อ2ตัน" => (Some(Decimal::new(786, 2)), Some(Decimal::new(800, 2))),
+        "4ล้อ1ตัน" => (Some(Decimal::new(612, 2)), Some(Decimal::new(1200, 2))),
+        _ => (None, None),
+    }
+}
+
+fn default_schedule_no() -> i32 {
+    1
 }
 
 #[derive(Debug, Deserialize)]
 pub struct StopInput {
     pub post_office_id: Uuid,
+    #[serde(default = "default_schedule_no")]
+    pub schedule_no: i32,
+    #[serde(default)]
+    pub schedule_name: Option<String>,
     pub stop_order: i32,
     pub direction: StopDirection,
     pub arrival_time: Option<String>,
@@ -213,5 +249,40 @@ pub struct ContractUpsertPayload {
     pub contract_type: ContractType,
     pub vehicles: Vec<VehicleInput>,
     pub stops: Vec<StopInput>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_vehicle_specs_match_regulatory_table() {
+        assert_eq!(
+            default_vehicle_specs(Some("6 ล้อ 6 ตัน")),
+            (Some(Decimal::new(3974, 2)), Some(Decimal::new(500, 2)))
+        );
+        assert_eq!(
+            default_vehicle_specs(Some("6 ล้อ 4 ตัน")),
+            (Some(Decimal::new(2257, 2)), Some(Decimal::new(700, 2)))
+        );
+        assert_eq!(
+            default_vehicle_specs(Some("6 ล้อ 2 ตัน")),
+            (Some(Decimal::new(1152, 2)), Some(Decimal::new(800, 2)))
+        );
+        assert_eq!(
+            default_vehicle_specs(Some("4 ล้อ 2 ตัน")),
+            (Some(Decimal::new(786, 2)), Some(Decimal::new(800, 2)))
+        );
+        assert_eq!(
+            default_vehicle_specs(Some("4 ล้อ 1 ตัน")),
+            (Some(Decimal::new(612, 2)), Some(Decimal::new(1200, 2)))
+        );
+        assert_eq!(
+            default_vehicle_specs(Some("4 ล้อ1 ตัน")),
+            (Some(Decimal::new(612, 2)), Some(Decimal::new(1200, 2)))
+        );
+        assert_eq!(default_vehicle_specs(Some("รถอื่น ๆ")), (None, None));
+        assert_eq!(default_vehicle_specs(None), (None, None));
+    }
 }
 

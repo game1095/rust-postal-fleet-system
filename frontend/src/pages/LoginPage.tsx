@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, KeyRound, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { api } from "../api";
 import type { AuthUser } from "../types";
 
@@ -10,8 +10,9 @@ interface Props {
 
 export function LoginPage({ onLoginSuccess }: Props) {
   const navigate = useNavigate();
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin1234");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -31,28 +32,9 @@ export function LoginPage({ onLoginSuccess }: Props) {
   };
 
   return (
-    <div
-      style={{
-        display: "flex",
-        minHeight: "100vh",
-        width: "100%",
-        background: "#FFFFFF",
-      }}
-    >
+    <div className="bo-login-split">
       {/* Left 40%: Clean White Login Form */}
-      <div
-        style={{
-          flex: "0 0 40%",
-          minWidth: 340,
-          maxWidth: 520,
-          background: "#FFFFFF",
-          borderRight: "1px solid #D6D3CE",
-          padding: "40px 44px",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-        }}
-      >
+      <div className="bo-login-form-col">
         <div>
           <Link
             to="/"
@@ -122,9 +104,11 @@ export function LoginPage({ onLoginSuccess }: Props) {
                 id="login-username"
                 className="bo-input"
                 type="text"
+                placeholder="กรอกชื่อผู้ใช้งาน"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoComplete="username"
+                autoFocus
                 required
               />
             </div>
@@ -142,15 +126,42 @@ export function LoginPage({ onLoginSuccess }: Props) {
               >
                 รหัสผ่าน (Password)
               </label>
-              <input
-                id="login-password"
-                className="bo-input"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
+              <div style={{ position: "relative" }}>
+                <input
+                  id="login-password"
+                  className="bo-input"
+                  type={showPassword ? "text" : "password"}
+                  placeholder="กรอกรหัสผ่าน"
+                  style={{ paddingRight: 38 }}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                  title={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                  style={{
+                    position: "absolute",
+                    right: 6,
+                    top: 5,
+                    width: 26,
+                    height: 26,
+                    border: "none",
+                    background: "transparent",
+                    color: "#71717A",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    borderRadius: 2,
+                  }}
+                >
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </div>
 
             {error && (
@@ -179,7 +190,7 @@ export function LoginPage({ onLoginSuccess }: Props) {
             </button>
           </form>
 
-          {/* Reference Accounts Box */}
+          {/* Institutional Security Notice */}
           <div
             style={{
               marginTop: 28,
@@ -189,6 +200,7 @@ export function LoginPage({ onLoginSuccess }: Props) {
               borderRadius: 3,
               fontSize: 12,
               color: "#52525B",
+              lineHeight: 1.55,
             }}
           >
             <div
@@ -198,16 +210,15 @@ export function LoginPage({ onLoginSuccess }: Props) {
                 gap: 6,
                 fontWeight: 700,
                 color: "#18181B",
-                marginBottom: 8,
+                marginBottom: 6,
               }}
             >
               <ShieldCheck size={14} color="#C8102E" />
-              <span>บัญชีทดสอบตามระดับสิทธิ์ (Argon2 + HTTP-only Session)</span>
+              <span>ระบบความปลอดภัยการเข้าถึงข้อมูล</span>
             </div>
-            <div className="mono-num" style={{ display: "grid", gap: 4 }}>
-              <div>ADMIN &nbsp;&nbsp;&nbsp;: admin / admin1234</div>
-              <div>OPERATOR : operator / operator1234</div>
-              <div>VIEWER &nbsp;&nbsp;: viewer / viewer1234</div>
+            <div>
+              เข้ารหัสรหัสผ่านด้วย Argon2 และควบคุมสิทธิ์ตามบทบาทผู้ใช้
+              (ADMIN / OPERATOR / VIEWER) ผ่าน HTTP-only Session Cookie
             </div>
           </div>
         </div>
@@ -218,19 +229,7 @@ export function LoginPage({ onLoginSuccess }: Props) {
       </div>
 
       {/* Right 60%: Technical Blueprint of Postal Route Network */}
-      <div
-        style={{
-          flex: 1,
-          background: "#18181B",
-          position: "relative",
-          overflow: "hidden",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          padding: 36,
-          color: "#E4E4E7",
-        }}
-      >
+      <div className="bo-login-blueprint-col">
         <svg
           viewBox="0 0 900 680"
           style={{

@@ -4,7 +4,7 @@ use axum::{
     Extension, Json,
     body::Body,
     extract::{Multipart, Path, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::Response,
 };
 use chrono::{Datelike, NaiveTime};
@@ -13,11 +13,12 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    auth::require_editor,
+    auth::{get_authenticated_user, require_editor},
     error::AppError,
+    handlers::audit::log_audit,
     models::{
         AuthUser, ContractDetailResponse, ContractStatus, ContractStopDetail, ContractSummaryRow,
-        ContractUpsertPayload, ContractVehicleRow, StopInput, VehicleInput,
+        ContractUpsertPayload, ContractVehicleRow, StopInput, VehicleInput, default_vehicle_specs,
     },
     state::AppState,
 };
@@ -39,14 +40,33 @@ fn parse_optional_time(input: &Option<String>) -> Result<Option<NaiveTime>, AppE
 }
 
 fn validate_contract_payload(payload: &ContractUpsertPayload) -> Result<(), AppError> {
-    if payload.contract_number.trim().is_empty() {
+    let contract_no = payload.contract_number.trim();
+    let vendor = payload.vendor_name.trim();
+    let employer = payload.employer_name.trim();
+
+    if contract_no.is_empty() {
         return Err(AppError::BadRequest("กรุณากรอกเลขที่สัญญา".to_string()));
     }
-    if payload.vendor_name.trim().is_empty() {
+    if contract_no.chars().count() > 100 {
+        return Err(AppError::BadRequest(
+            "เลขที่สัญญาต้องยาวไม่เกิน 100 ตัวอักษร".to_string(),
+        ));
+    }
+    if vendor.is_empty() {
         return Err(AppError::BadRequest("กรุณากรอกชื่อคู่ค้า".to_string()));
     }
-    if payload.employer_name.trim().is_empty() {
+    if vendor.chars().count() > 255 {
+        return Err(AppError::BadRequest(
+            "ชื่อคู่ค้าต้องยาวไม่เกิน 255 ตัวอักษร".to_string(),
+        ));
+    }
+    if employer.is_empty() {
         return Err(AppError::BadRequest("กรุณากรอกชื่อผู้ว่าจ้าง".to_string()));
+    }
+    if employer.chars().count() > 255 {
+        return Err(AppError::BadRequest(
+            "ชื่อผู้ว่าจ้างต้องยาวไม่เกิน 255 ตัวอักษร".to_string(),
+        ));
     }
     if payload.end_date < payload.start_date {
         return Err(AppError::BadRequest(
@@ -59,15 +79,66 @@ fn validate_contract_payload(payload: &ContractUpsertPayload) -> Result<(), AppE
     if payload.daily_distance_km < Decimal::ZERO {
         return Err(AppError::BadRequest("ระยะทางต่อวันต้องไม่ติดลบ".to_string()));
     }
-    if payload.vehicle_count < 1 {
-        return Err(AppError::BadRequest("จำนวนรถต้องอย่างน้อย 1 คัน".to_string()));
+    if payload.vehicle_count < 1 || payload.vehicle_count > 500 {
+        return Err(AppError::BadRequest(
+            "จำนวนรถต้องอยู่ระหว่าง 1 ถึง 500 คัน".to_string(),
+        ));
+    }
+    if payload.vehicles.len() > 200 {
+        return Err(AppError::BadRequest(
+            "รายการทะเบียนรถต้องไม่เกิน 200 รายการ".to_string(),
+        ));
+    }
+    if payload.stops.len() > 1000 {
+        return Err(AppError::BadRequest(
+            "รายการจุดจอดรวมทุกตารางต้องไม่เกิน 1,000 จุด".to_string(),
+        ));
     }
     for v in &payload.vehicles {
-        if v.license_plate.trim().is_empty() {
+        let plate = v.license_plate.trim();
+        if plate.is_empty() {
             return Err(AppError::BadRequest("กรุณากรอกทะเบียนรถให้ครบถ้วน".to_string()));
+        }
+        if plate.chars().count() > 50 {
+            return Err(AppError::BadRequest(
+                "ทะเบียนรถต้องยาวไม่เกิน 50 ตัวอักษร".to_string(),
+            ));
+        }
+        if let Some(vt) = v.vehicle_type.as_deref()
+            && vt.trim().chars().count() > 100
+        {
+            return Err(AppError::BadRequest(
+                "ประเภทรถต้องยาวไม่เกิน 100 ตัวอักษร".to_string(),
+            ));
+        }
+        if let Some(vol) = v.cargo_volume_m3
+            && (vol <= Decimal::ZERO || vol > Decimal::from(500))
+        {
+            return Err(AppError::BadRequest(
+                "ปริมาตรบรรทุกต้องมากกว่า 0 และไม่เกิน 500 ลบ.ม.".to_string(),
+            ));
+        }
+        if let Some(fuel) = v.fuel_consumption_km_per_l
+            && (fuel <= Decimal::ZERO || fuel > Decimal::from(100))
+        {
+            return Err(AppError::BadRequest(
+                "อัตราสิ้นเปลืองน้ำมันต้องมากกว่า 0 และไม่เกิน 100 กม./ลิตร".to_string(),
+            ));
         }
     }
     for s in &payload.stops {
+        if s.schedule_no < 1 || s.schedule_no > 50 {
+            return Err(AppError::BadRequest(
+                "หมายเลขตารางเวลาต้องอยู่ระหว่าง 1 ถึง 50".to_string(),
+            ));
+        }
+        if let Some(name) = s.schedule_name.as_deref()
+            && name.trim().chars().count() > 100
+        {
+            return Err(AppError::BadRequest(
+                "ชื่อตารางเวลาต้องยาวไม่เกิน 100 ตัวอักษร".to_string(),
+            ));
+        }
         if s.stop_order < 1 {
             return Err(AppError::BadRequest("ลำดับจุดจอดต้องเริ่มจาก 1".to_string()));
         }
@@ -82,20 +153,28 @@ async fn insert_vehicles_and_stops(
     stops: &[StopInput],
 ) -> Result<(), AppError> {
     for v in vehicles {
+        let vt = v
+            .vehicle_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (default_vol, default_fuel) = default_vehicle_specs(vt);
+        let cargo_volume = v.cargo_volume_m3.or(default_vol);
+        let fuel_rate = v.fuel_consumption_km_per_l.or(default_fuel);
+
         sqlx::query(
             r#"
-            INSERT INTO contract_vehicles (contract_id, license_plate, vehicle_type)
-            VALUES ($1, $2, $3)
+            INSERT INTO contract_vehicles (
+                contract_id, license_plate, vehicle_type, cargo_volume_m3, fuel_consumption_km_per_l
+            )
+            VALUES ($1, $2, $3, $4, $5)
             "#,
         )
         .bind(contract_id)
         .bind(v.license_plate.trim())
-        .bind(
-            v.vehicle_type
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
-        )
+        .bind(vt)
+        .bind(cargo_volume)
+        .bind(fuel_rate)
         .execute(&mut **tx)
         .await
         .map_err(|e| AppError::from_sqlx(e, "insert contract vehicle"))?;
@@ -104,15 +183,27 @@ async fn insert_vehicles_and_stops(
     for s in stops {
         let arr = parse_optional_time(&s.arrival_time)?;
         let dep = parse_optional_time(&s.departure_time)?;
+        let sched_name = s
+            .schedule_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("ตารางที่ {}", s.schedule_no));
 
         sqlx::query(
             r#"
-            INSERT INTO contract_stops (contract_id, post_office_id, stop_order, direction, arrival_time, departure_time)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO contract_stops (
+                contract_id, post_office_id, schedule_no, schedule_name,
+                stop_order, direction, arrival_time, departure_time
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             "#,
         )
         .bind(contract_id)
         .bind(s.post_office_id)
+        .bind(s.schedule_no)
+        .bind(sched_name)
         .bind(s.stop_order)
         .bind(s.direction)
         .bind(arr)
@@ -149,7 +240,7 @@ pub async fn fetch_contract_detail(
 
     let vehicles = sqlx::query_as::<_, ContractVehicleRow>(
         r#"
-        SELECT id, contract_id, license_plate, vehicle_type
+        SELECT id, contract_id, license_plate, vehicle_type, cargo_volume_m3, fuel_consumption_km_per_l
         FROM contract_vehicles
         WHERE contract_id = $1
         ORDER BY created_at ASC, id ASC
@@ -170,6 +261,8 @@ pub async fn fetch_contract_detail(
             po.name AS office_name,
             po.latitude,
             po.longitude,
+            cs.schedule_no,
+            cs.schedule_name,
             cs.stop_order,
             cs.direction,
             cs.arrival_time,
@@ -177,7 +270,7 @@ pub async fn fetch_contract_detail(
         FROM contract_stops cs
         JOIN post_offices po ON po.id = cs.post_office_id
         WHERE cs.contract_id = $1
-        ORDER BY cs.direction ASC, cs.stop_order ASC
+        ORDER BY cs.schedule_no ASC, cs.direction ASC, cs.stop_order ASC
         "#,
     )
     .bind(contract_id)
@@ -275,6 +368,26 @@ pub async fn replace_route_contract(
         .map_err(|e| AppError::from_sqlx(e, "commit replace contract tx"))?;
 
     let detail = fetch_contract_detail(&state.db, new_contract_id).await?;
+    let cid_str = new_contract_id.to_string();
+    log_audit(
+        &state.db,
+        &user,
+        "CONTRACT_REPLACE",
+        "CONTRACT",
+        Some(&cid_str),
+        &format!(
+            "ต่อ/แทนที่สัญญา {} เส้นทาง [{}] {}",
+            detail.summary.contract_number, detail.summary.route_code, detail.summary.route_name
+        ),
+        Some(serde_json::json!({
+            "route_id": route_id,
+            "contract_number": detail.summary.contract_number,
+            "vendor_name": detail.summary.vendor_name,
+            "monthly_fee": detail.summary.monthly_fee,
+            "stops_count": detail.stops.len()
+        })),
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(detail)))
 }
 
@@ -348,6 +461,12 @@ pub async fn update_contract(
         .await
         .map_err(|e| AppError::from_sqlx(e, "clear contract stops"))?;
 
+    sqlx::query("DELETE FROM route_geometry_cache WHERE contract_id = $1")
+        .bind(contract_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::from_sqlx(e, "invalidate route geometry cache"))?;
+
     insert_vehicles_and_stops(&mut tx, contract_id, &payload.vehicles, &payload.stops).await?;
 
     tx.commit()
@@ -355,6 +474,25 @@ pub async fn update_contract(
         .map_err(|e| AppError::from_sqlx(e, "commit update contract tx"))?;
 
     let detail = fetch_contract_detail(&state.db, contract_id).await?;
+    let cid_str = contract_id.to_string();
+    log_audit(
+        &state.db,
+        &user,
+        "CONTRACT_UPDATE",
+        "CONTRACT",
+        Some(&cid_str),
+        &format!(
+            "แก้ไขสัญญา {} เส้นทาง [{}] {}",
+            detail.summary.contract_number, detail.summary.route_code, detail.summary.route_name
+        ),
+        Some(serde_json::json!({
+            "contract_number": detail.summary.contract_number,
+            "vendor_name": detail.summary.vendor_name,
+            "monthly_fee": detail.summary.monthly_fee,
+            "stops_count": detail.stops.len()
+        })),
+    )
+    .await;
     Ok(Json(detail))
 }
 
@@ -443,7 +581,24 @@ pub async fn upload_contract_pdf(
         .map_err(|e| AppError::from_sqlx(e, "update contract pdf_file_path"))?;
 
     let detail = fetch_contract_detail(&state.db, contract_id).await?;
+    let cid_str = contract_id.to_string();
+    log_audit(
+        &state.db,
+        &user,
+        "CONTRACT_PDF_UPLOAD",
+        "CONTRACT",
+        Some(&cid_str),
+        &format!("อัปโหลดไฟล์ PDF สัญญา {}", detail.summary.contract_number),
+        Some(serde_json::json!({ "contract_number": detail.summary.contract_number })),
+    )
+    .await;
     Ok(Json(detail))
+}
+
+#[derive(sqlx::FromRow)]
+struct ContractDeleteMeta {
+    status: ContractStatus,
+    pdf_file_path: Option<String>,
 }
 
 pub async fn delete_contract(
@@ -459,16 +614,26 @@ pub async fn delete_contract(
         .await
         .map_err(|e| AppError::from_sqlx(e, "begin delete contract tx"))?;
 
-    let pdf_path: Option<Option<String>> =
-        sqlx::query_scalar("SELECT pdf_file_path FROM contracts WHERE id = $1 FOR UPDATE")
-            .bind(contract_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| AppError::from_sqlx(e, "lock contract for delete"))?;
+    let meta = sqlx::query_as::<_, ContractDeleteMeta>(
+        "SELECT status, pdf_file_path FROM contracts WHERE id = $1 FOR UPDATE",
+    )
+    .bind(contract_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| AppError::from_sqlx(e, "lock contract for delete"))?
+    .ok_or_else(|| AppError::NotFound("ไม่พบสัญญา".to_string()))?;
 
-    let Some(pdf_rel) = pdf_path else {
-        return Err(AppError::NotFound("ไม่พบสัญญา".to_string()));
-    };
+    if matches!(
+        meta.status,
+        ContractStatus::Replaced | ContractStatus::Expired
+    ) {
+        return Err(AppError::Conflict(
+            "สัญญาที่ถูกแทนที่หรือหมดอายุแล้ว ถูกล็อกเป็นแบบอ่านอย่างเดียว (Read-only) ไม่สามารถลบได้"
+                .to_string(),
+        ));
+    }
+
+    let pdf_rel = meta.pdf_file_path;
 
     sqlx::query("UPDATE routes SET active_contract_id = NULL WHERE active_contract_id = $1")
         .bind(contract_id)
@@ -500,14 +665,30 @@ pub async fn delete_contract(
         let _ = tokio::fs::remove_file(target).await;
     }
 
+    let cid_str = contract_id.to_string();
+    log_audit(
+        &state.db,
+        &user,
+        "CONTRACT_DELETE",
+        "CONTRACT",
+        Some(&cid_str),
+        &format!("ลบสัญญารหัส {cid_str}"),
+        None,
+    )
+    .await;
+
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn get_contract_detail(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(contract_id): Path<Uuid>,
 ) -> Result<Json<ContractDetailResponse>, AppError> {
     let detail = fetch_contract_detail(&state.db, contract_id).await?;
+    if detail.summary.status != ContractStatus::Active {
+        let _ = get_authenticated_user(&state.db, &headers).await?;
+    }
     Ok(Json(detail))
 }
 
@@ -515,20 +696,26 @@ pub async fn get_contract_detail(
 struct ContractDownloadInfo {
     contract_number: String,
     pdf_file_path: Option<String>,
+    status: ContractStatus,
 }
 
 pub async fn download_contract_pdf(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(contract_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
     let row = sqlx::query_as::<_, ContractDownloadInfo>(
-        "SELECT contract_number, pdf_file_path FROM contracts WHERE id = $1",
+        "SELECT contract_number, pdf_file_path, status FROM contracts WHERE id = $1",
     )
     .bind(contract_id)
     .fetch_optional(&state.db)
     .await
     .map_err(|e| AppError::from_sqlx(e, "lookup contract pdf"))?
     .ok_or_else(|| AppError::NotFound("ไม่พบสัญญา".to_string()))?;
+
+    if row.status != ContractStatus::Active {
+        let _ = get_authenticated_user(&state.db, &headers).await?;
+    }
 
     let rel_path = row
         .pdf_file_path
@@ -566,6 +753,7 @@ pub async fn download_contract_pdf(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/pdf")
         .header(header::CONTENT_DISPOSITION, disposition)
+        .header(header::CACHE_CONTROL, "no-store, private")
         .body(Body::from(bytes))
         .map_err(|e| AppError::Internal(format!("Failed to build response: {e}")))
 }

@@ -103,12 +103,27 @@ BEGIN
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         contract_id UUID NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
         post_office_id UUID NOT NULL REFERENCES post_offices(id) ON DELETE RESTRICT,
+        schedule_no INT NOT NULL DEFAULT 1 CHECK (schedule_no >= 1),
+        schedule_name VARCHAR(100) NOT NULL DEFAULT 'ตารางที่ 1',
         stop_order INT NOT NULL CHECK (stop_order >= 1),
         direction stop_direction NOT NULL DEFAULT 'OUTBOUND',
         arrival_time TIME NULL,
         departure_time TIME NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        CONSTRAINT uq_contract_stop_order UNIQUE (contract_id, direction, stop_order)
+        CONSTRAINT uq_contract_schedule_stop_order UNIQUE (contract_id, schedule_no, direction, stop_order)
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+        username VARCHAR(100) NOT NULL,
+        user_role VARCHAR(30) NOT NULL,
+        action VARCHAR(64) NOT NULL,
+        entity_type VARCHAR(50) NOT NULL,
+        entity_id TEXT NULL,
+        summary TEXT NOT NULL,
+        details JSONB NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     -- ==========================================
@@ -143,7 +158,8 @@ BEGIN
     CREATE INDEX IF NOT EXISTS idx_contracts_status ON contracts (status);
     CREATE INDEX IF NOT EXISTS idx_contracts_dates ON contracts (start_date, end_date);
     CREATE INDEX IF NOT EXISTS idx_contract_vehicles_contract_id ON contract_vehicles (contract_id);
-    CREATE INDEX IF NOT EXISTS idx_contract_stops_contract_id ON contract_stops (contract_id, direction, stop_order);
+    CREATE INDEX IF NOT EXISTS idx_contract_stops_contract_id ON contract_stops (contract_id, schedule_no, direction, stop_order);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at DESC);
 
     -- ==========================================
     -- 5. Triggers

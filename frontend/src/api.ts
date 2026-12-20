@@ -1,24 +1,123 @@
 import type {
   ActiveRoutesMapPayload,
+  ActiveSessionItem,
+  AuditLogListResponse,
   AuthUser,
   ContractDetail,
   ContractUpsertInput,
+  DataQualityReport,
+  DieselB20PriceResponse,
+  FleetAnalyticsResponse,
   PostOffice,
   RouteHistoryResponse,
   RouteListItem,
+  SecurityStatusSnapshot,
+  UserAccount,
+  UserRole,
 } from "./types";
+import { detectAutomationEnvironment } from "./utils/antiScrape";
+import { buildSignedRequestHeaders } from "./utils/requestSign";
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+const CLIENT_APP_HEADER = "PostalFleetApp";
+
+interface HandshakeBundle {
+  token: string;
+  signingKey: string;
+}
+
+let cachedBundle: HandshakeBundle | null = null;
+let cachedBundleExpiresAt = 0;
+let inflightHandshake: Promise<HandshakeBundle | null> | null = null;
+
+async function ensureClientBundle(
+  forceRefresh = false
+): Promise<HandshakeBundle | null> {
+  const now = Date.now();
+  if (!forceRefresh && cachedBundle && now < cachedBundleExpiresAt - 60_000) {
+    return cachedBundle;
+  }
+  if (inflightHandshake && !forceRefresh) {
+    return inflightHandshake;
+  }
+
+  inflightHandshake = (async () => {
+    try {
+      const res = await fetch("/api/security/handshake", {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          "X-Requested-With": CLIENT_APP_HEADER,
+          "X-Client-Env": detectAutomationEnvironment(),
+        },
+      });
+      if (!res.ok) {
+        cachedBundle = null;
+        cachedBundleExpiresAt = 0;
+        return null;
+      }
+      const data = (await res.json()) as {
+        token?: string;
+        signing_key?: string;
+        expires_in?: number;
+      };
+      if (data.token && data.signing_key) {
+        cachedBundle = {
+          token: data.token,
+          signingKey: data.signing_key,
+        };
+        cachedBundleExpiresAt =
+          Date.now() + Math.max(60, data.expires_in ?? 1800) * 1000;
+        return cachedBundle;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inflightHandshake = null;
+    }
+  })();
+
+  return inflightHandshake;
+}
+
+async function request<T>(
+  url: string,
+  init?: RequestInit,
+  retriedAfterTokenRefresh = false
+): Promise<T> {
+  const needsClientToken =
+    url.startsWith("/api/map/") || url.startsWith("/api/contracts/");
+  const bundle = needsClientToken
+    ? await ensureClientBundle(false)
+    : cachedBundle;
+  const method = (init?.method ?? "GET").toUpperCase();
+  const signedHeaders =
+    needsClientToken && bundle?.signingKey
+      ? buildSignedRequestHeaders(bundle.signingKey, method, url)
+      : {};
+
   const res = await fetch(url, {
     credentials: "include",
     headers: {
       ...(init?.body instanceof FormData
         ? {}
         : { "Content-Type": "application/json" }),
+      "X-Requested-With": CLIENT_APP_HEADER,
+      "X-Client-Env": detectAutomationEnvironment(),
+      ...(bundle?.token ? { "X-Client-Token": bundle.token } : {}),
+      ...signedHeaders,
       ...(init?.headers ?? {}),
     },
     ...init,
   });
+
+  // Transparently refresh ephemeral client token & signing key once if server restarted or expired
+  if (res.status === 403 && needsClientToken && !retriedAfterTokenRefresh) {
+    const refreshed = await ensureClientBundle(true);
+    if (refreshed) {
+      return request<T>(url, init, true);
+    }
+  }
 
   if (res.status === 204) {
     return undefined as T;
@@ -60,6 +159,12 @@ export const api = {
   // Public 3D Map & Inspector
   getActiveMapRoutes: () =>
     request<ActiveRoutesMapPayload>("/api/map/active-routes"),
+  getPublicFleetAnalytics: () =>
+    request<FleetAnalyticsResponse>("/api/map/analytics"),
+  getPublicDieselB20Price: (refresh = false) =>
+    request<DieselB20PriceResponse>(
+      `/api/map/fuel-price${refresh ? "?refresh=true" : ""}`
+    ),
   saveRouteGeometry: (payload: {
     contract_id: string;
     stops_signature: string;
@@ -149,5 +254,79 @@ export const api = {
       }
     );
   },
-};
 
+  // Analytics & Renewal Pipeline (#4, #5)
+  getFleetAnalytics: () =>
+    request<FleetAnalyticsResponse>("/api/backoffice/analytics"),
+  getDieselB20Price: (refresh = false) =>
+    request<DieselB20PriceResponse>(
+      `/api/backoffice/analytics/fuel-price${refresh ? "?refresh=true" : ""}`
+    ),
+  getDataQualityReport: () =>
+    request<DataQualityReport>("/api/backoffice/data-quality"),
+  listActiveSessions: () =>
+    request<ActiveSessionItem[]>("/api/backoffice/sessions"),
+  revokeSession: (sessionKey: string) =>
+    request<void>(`/api/backoffice/sessions/${sessionKey}`, {
+      method: "DELETE",
+    }),
+
+  // Audit Logs & Live Security Monitor (#8)
+  listAuditLogs: (params?: {
+    q?: string;
+    action?: string;
+    entity_type?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set("q", params.q);
+    if (params?.action) qs.set("action", params.action);
+    if (params?.entity_type) qs.set("entity_type", params.entity_type);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset) qs.set("offset", String(params.offset));
+    const qstr = qs.toString();
+    return request<AuditLogListResponse>(
+      `/api/backoffice/audit-logs${qstr ? `?${qstr}` : ""}`
+    );
+  },
+  getSecurityStatus: () =>
+    request<SecurityStatusSnapshot>("/api/backoffice/security/status"),
+  unbanIp: (ip: string) =>
+    request<{ ok: boolean; removed: boolean }>("/api/backoffice/security/unban", {
+      method: "POST",
+      body: JSON.stringify({ ip }),
+    }),
+
+  // Users & Password Management (#7)
+  listUsers: () => request<UserAccount[]>("/api/backoffice/users"),
+  createUser: (payload: {
+    username: string;
+    password: string;
+    role: UserRole;
+  }) =>
+    request<UserAccount>("/api/backoffice/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateUser: (
+    id: string,
+    payload: { role?: UserRole; password?: string }
+  ) =>
+    request<UserAccount>(`/api/backoffice/users/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteUser: (id: string) =>
+    request<void>(`/api/backoffice/users/${id}`, {
+      method: "DELETE",
+    }),
+  changeOwnPassword: (payload: {
+    current_password: string;
+    new_password: string;
+  }) =>
+    request<{ ok: boolean }>("/api/backoffice/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};

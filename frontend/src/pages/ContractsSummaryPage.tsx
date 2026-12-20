@@ -6,9 +6,12 @@ import {
   ArrowUp,
   ArrowUpDown,
   Clock,
+  Download,
   ExternalLink,
   FileText,
   History,
+  Printer,
+  RotateCcw,
   Search,
   Truck,
   X,
@@ -25,6 +28,8 @@ import {
   formatMoney,
   formatNumber,
 } from "../utils/contractCalc";
+import { printContractTimetable } from "../utils/printTimetable";
+import { swal } from "../utils/swal";
 
 type StatusFilter = "ALL" | "ACTIVE" | "EXPIRING" | "NONE";
 type ScheduleFilter = "ALL" | "COMPLETE" | "MISSING";
@@ -48,6 +53,32 @@ function getRouteScheduleState(r: RouteListItem): RouteScheduleState {
   if (r.timed_stop_count === 0) return "NO_TIME";
   if (r.timed_stop_count < r.stop_count) return "PARTIAL";
   return "COMPLETE";
+}
+
+interface VehicleTypeVisual {
+  label: string;
+  accentBar: string;
+}
+
+function getVehicleTypeVisual(raw: string): VehicleTypeVisual {
+  const trimmed = raw.trim();
+  const normalized = trimmed.replace(/^(\d+\s*ล้อ)\s*(\d+)/, "$1 · $2");
+  const compact = trimmed.replace(/\s+/g, "");
+
+  // Monochrome zinc hierarchy per backoffice_design.md (Swiss Grid & Official Ledger)
+  if (compact.includes("10ล้อ") || compact.includes("12ล้อ") || /6ล้อ.*(6|7|8|9|10)ตัน/.test(compact)) {
+    return { label: normalized, accentBar: "#18181B" };
+  }
+  if (/6ล้อ.*4ตัน/.test(compact)) {
+    return { label: normalized, accentBar: "#52525B" };
+  }
+  if (compact.includes("6ล้อ")) {
+    return { label: normalized, accentBar: "#71717A" };
+  }
+  if (compact.includes("4ล้อ")) {
+    return { label: normalized, accentBar: "#A1A1AA" };
+  }
+  return { label: normalized, accentBar: "#D6D3CE" };
 }
 
 export function ContractsSummaryPage() {
@@ -82,11 +113,12 @@ export function ContractsSummaryPage() {
         setRoutes(list);
         setLoading(false);
 
-        // Fallback when backend hasn't been rebuilt yet to return `vehicle_plates` or stop counts
+        // Fallback when backend hasn't been rebuilt yet to return `vehicle_plates`, `vehicle_types`, or stop counts
         const missing = list.filter(
           (r) =>
             r.active_contract_id &&
             (r.vehicle_plates === undefined ||
+              r.vehicle_types === undefined ||
               r.stop_count === undefined ||
               r.timed_stop_count === undefined)
         );
@@ -97,16 +129,27 @@ export function ContractsSummaryPage() {
           if (cancelled) return;
           const detailMap = new Map<
             string,
-            { plates: string[]; stopCount: number; timedStopCount: number }
+            {
+              plates: string[];
+              types: string[];
+              stopCount: number;
+              timedStopCount: number;
+              scheduleCount: number;
+            }
           >();
           for (const res of results) {
             if (res.status === "fulfilled") {
+              const schedSet = new Set(
+                res.value.stops.map((s) => s.schedule_no ?? 1)
+              );
               detailMap.set(res.value.id, {
                 plates: res.value.vehicles.map((v) => v.license_plate),
+                types: res.value.vehicles.map((v) => v.vehicle_type?.trim() ?? ""),
                 stopCount: res.value.stops.length,
                 timedStopCount: res.value.stops.filter((s) =>
                   Boolean(s.arrival_time || s.departure_time)
                 ).length,
+                scheduleCount: schedSet.size,
               });
             }
           }
@@ -118,8 +161,10 @@ export function ContractsSummaryPage() {
               return {
                 ...r,
                 vehicle_plates: r.vehicle_plates ?? info.plates,
+                vehicle_types: r.vehicle_types ?? info.types,
                 stop_count: r.stop_count ?? info.stopCount,
                 timed_stop_count: r.timed_stop_count ?? info.timedStopCount,
+                schedule_count: r.schedule_count ?? info.scheduleCount,
               };
             })
           );
@@ -247,7 +292,8 @@ export function ContractsSummaryPage() {
         (r.contract_number ?? "").toLowerCase().includes(q) ||
         (r.employer_name ?? "").toLowerCase().includes(q) ||
         (r.vendor_name ?? "").toLowerCase().includes(q) ||
-        (r.vehicle_plates ?? []).some((p) => p.toLowerCase().includes(q))
+        (r.vehicle_plates ?? []).some((p) => p.toLowerCase().includes(q)) ||
+        (r.vehicle_types ?? []).some((t) => t.toLowerCase().includes(q))
       );
     });
 
@@ -320,12 +366,119 @@ export function ContractsSummaryPage() {
     );
   }, [modalHistory, modalContractId]);
 
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    employerFilter !== "ALL" ||
+    statusFilter !== "ALL" ||
+    scheduleFilter !== "ALL";
+
+  const clearAllFilters = () => {
+    setSearch("");
+    setEmployerFilter("ALL");
+    setStatusFilter("ALL");
+    setScheduleFilter("ALL");
+  };
+
+  const handleExportCsv = () => {
+    const csvEscape = (value: string | number | null | undefined) => {
+      const str = value === null || value === undefined ? "" : String(value);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      "รหัสเส้นทาง",
+      "ชื่อเส้นทาง",
+      "เลขที่สัญญา",
+      "ผู้ว่าจ้าง",
+      "ผู้รับจ้าง",
+      "ทะเบียนรถ",
+      "ประเภทรถ",
+      "วันเริ่มต้น",
+      "วันสิ้นสุด",
+      "ระยะเวลา (เดือน)",
+      "ค่าจ้าง/เดือน (บาท)",
+      "มูลค่าตลอดสัญญา (บาท)",
+      "สถานะตารางเวลา",
+      "สถานะสัญญา",
+    ];
+
+    const rows = filteredAndSorted.map((r) => {
+      const sched = getRouteScheduleState(r);
+      const schedPrefix =
+        (r.schedule_count ?? 1) > 1 ? `${r.schedule_count} ตาราง · ` : "";
+      const schedText =
+        sched === "NO_CONTRACT"
+          ? "-"
+          : sched === "COMPLETE"
+          ? `เพิ่มแล้ว (${schedPrefix}${r.stop_count} จุด)`
+          : sched === "PARTIAL"
+          ? `ไม่ครบ (${schedPrefix}${r.timed_stop_count}/${r.stop_count})`
+          : sched === "NO_TIME"
+          ? `ยังไม่ลงเวลา (${schedPrefix}${r.stop_count} จุด)`
+          : sched === "NONE"
+          ? "ยังไม่เพิ่มเวลา"
+          : "-";
+
+      const statusText = !r.active_contract_id
+        ? "NO CONTRACT"
+        : r.days_remaining !== null && r.days_remaining < 0
+        ? "EXPIRED"
+        : r.days_remaining !== null && r.days_remaining <= 90
+        ? `ใกล้หมด (เหลือ ${r.days_remaining} วัน)`
+        : "ACTIVE";
+
+      return [
+        r.route_code,
+        r.name,
+        r.contract_number ?? "",
+        r.employer_name ?? "",
+        r.vendor_name ?? "",
+        (r.vehicle_plates ?? []).join(" / "),
+        (r.vehicle_types ?? []).filter(Boolean).join(" / "),
+        r.start_date ?? "",
+        r.end_date ?? "",
+        r.total_months ?? "",
+        r.monthly_fee ?? "",
+        r.total_contract_fee ?? "",
+        schedText,
+        statusText,
+      ]
+        .map(csvEscape)
+        .join(",");
+    });
+
+    const csv = "\uFEFF" + [headers.map(csvEscape).join(","), ...rows].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const today = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `contracts-summary-${today}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    swal.toast({
+      icon: "success",
+      title: "ส่งออกไฟล์ CSV เรียบร้อย",
+      text: `ส่งออกตารางสรุปสัญญาจำนวน ${filteredAndSorted.length} เส้นทาง`,
+    });
+  };
+
+  const schedulePct =
+    summaryStats.withContract > 0
+      ? Math.round((summaryStats.scheduleComplete / summaryStats.withContract) * 100)
+      : 0;
+
   return (
     <div
       style={{
-        padding: "20px 24px",
+        padding: "14px 18px",
         background: "#F7F6F2",
-        minHeight: "100vh",
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
       }}
     >
       {/* Page Header */}
@@ -334,16 +487,17 @@ export function ContractsSummaryPage() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "flex-end",
-          gap: 16,
+          gap: 12,
           flexWrap: "wrap",
-          marginBottom: 16,
+          marginBottom: 10,
+          flexShrink: 0,
         }}
       >
         <div>
           <div
             className="mono-num"
             style={{
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: 700,
               color: "#C8102E",
               letterSpacing: "0.06em",
@@ -353,138 +507,261 @@ export function ContractsSummaryPage() {
           </div>
           <h1
             style={{
-              margin: "3px 0 0",
-              fontSize: 20,
+              margin: "2px 0 0",
+              fontSize: 18.5,
               fontWeight: 700,
               color: "#18181B",
+              lineHeight: 1.25,
             }}
           >
             สรุปสัญญาแต่ละเส้นทาง
           </h1>
         </div>
 
-        <Link to="/backoffice/routes" className="bo-btn bo-btn-sm">
-          <span>ไปหน้าจัดการเส้นทางและสัญญา</span>
-          <ExternalLink size={13} />
-        </Link>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="bo-btn bo-btn-sm"
+            onClick={handleExportCsv}
+            disabled={loading || filteredAndSorted.length === 0}
+            title="ส่งออกรายการที่กรองเป็นไฟล์ CSV (รองรับภาษาไทยใน Excel)"
+          >
+            <Download size={13} />
+            <span>ส่งออก CSV ({filteredAndSorted.length})</span>
+          </button>
+          <Link to="/backoffice/routes" className="bo-btn bo-btn-sm bo-btn-primary">
+            <span>ไปหน้าจัดการเส้นทางและสัญญา</span>
+            <ExternalLink size={13} />
+          </Link>
+        </div>
       </div>
 
       {error && (
         <div
           style={{
-            marginBottom: 14,
-            padding: "10px 14px",
+            marginBottom: 10,
+            padding: "8px 12px",
             background: "#FEF2F2",
             border: "1px solid #FCA5A5",
             color: "#991B1B",
-            fontSize: 13,
+            fontSize: 12.5,
             borderRadius: 2,
+            flexShrink: 0,
           }}
         >
           {error}
         </div>
       )}
 
-      {/* 4-Column Swiss Grid KPI Strip */}
+      {/* 4-Column Swiss Grid KPI Strip (Interactive Quick-Filters) */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
           gap: 1,
           background: "#D6D3CE",
           border: "1px solid #D6D3CE",
           borderTop: "3px solid #C8102E",
-          marginBottom: 16,
+          marginBottom: 10,
+          flexShrink: 0,
         }}
       >
-        <div style={{ background: "#FFFFFF", padding: "12px 16px" }}>
-          <div style={{ fontSize: 11.5, color: "#52525B", fontWeight: 600 }}>
-            เส้นทางทั้งหมด / มีสัญญาใช้งาน
+        <button
+          type="button"
+          className={`bo-kpi-btn ${statusFilter === "ACTIVE" ? "is-active" : ""}`}
+          onClick={() =>
+            setStatusFilter((prev) => (prev === "ACTIVE" ? "ALL" : "ACTIVE"))
+          }
+          title="คลิกเพื่อกรองเฉพาะเส้นทางที่มีสัญญาใช้งาน"
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <span style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+              มีสัญญาใช้งาน / ทั้งหมด
+            </span>
+            <span
+              className="mono-num"
+              style={{
+                fontSize: 9.5,
+                color: statusFilter === "ACTIVE" ? "#C8102E" : "#A1A1AA",
+                fontWeight: 700,
+              }}
+            >
+              {statusFilter === "ACTIVE" ? "FILTERED" : "FILTER"}
+            </span>
           </div>
           <div
             className="mono-num"
             style={{
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: 700,
               color: "#18181B",
-              marginTop: 4,
+              marginTop: 2,
             }}
           >
             {summaryStats.withContract} / {summaryStats.total}{" "}
-            <span style={{ fontSize: 12.5, fontWeight: 500, color: "#52525B" }}>
+            <span style={{ fontSize: 12, fontWeight: 500, color: "#52525B" }}>
               เส้นทาง
             </span>
           </div>
-          <div style={{ fontSize: 11.5, color: "#71717A", marginTop: 2 }}>
-            ลงเวลาเข้า-ออกครบ {summaryStats.scheduleComplete}/{summaryStats.withContract} · ยังไม่ครบ/ไม่มี {summaryStats.scheduleMissing}
+          <div style={{ fontSize: 11, color: "#71717A", marginTop: 1 }}>
+            ยังไม่มีสัญญา {summaryStats.none} เส้นทาง
           </div>
-        </div>
+        </button>
 
-        <div style={{ background: "#FFFFFF", padding: "12px 16px" }}>
-          <div style={{ fontSize: 11.5, color: "#52525B", fontWeight: 600 }}>
+        <button
+          type="button"
+          className={`bo-kpi-btn ${
+            scheduleFilter === "MISSING" ? "is-active" : ""
+          }`}
+          onClick={() =>
+            setScheduleFilter((prev) =>
+              prev === "MISSING" ? "ALL" : "MISSING"
+            )
+          }
+          title="คลิกเพื่อกรองเฉพาะเส้นทางที่ยังไม่ได้เพิ่มตารางเวลาเข้า-ออก หรือยังกรอกไม่ครบ"
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <span style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+              ความครบถ้วนตารางเวลา
+            </span>
+            <span
+              className="mono-num"
+              style={{
+                fontSize: 9.5,
+                color: scheduleFilter === "MISSING" ? "#C8102E" : "#A1A1AA",
+                fontWeight: 700,
+              }}
+            >
+              {scheduleFilter === "MISSING" ? "FILTERED" : "FILTER"}
+            </span>
+          </div>
+          <div
+            className="mono-num"
+            style={{
+              fontSize: 18,
+              fontWeight: 700,
+              color:
+                summaryStats.scheduleMissing > 0 ? "#92400E" : "#065F46",
+              marginTop: 2,
+            }}
+          >
+            {summaryStats.scheduleComplete}/{summaryStats.withContract}{" "}
+            <span style={{ fontSize: 12, fontWeight: 500, color: "#52525B" }}>
+              ({schedulePct}%)
+            </span>
+          </div>
+          <div className="bo-progress-track" style={{ marginTop: 4 }}>
+            <div
+              className="bo-progress-fill"
+              style={{
+                width: `${schedulePct}%`,
+                background:
+                  summaryStats.scheduleMissing > 0 ? "#D97706" : "#059669",
+              }}
+            />
+          </div>
+          <div style={{ fontSize: 11, color: "#71717A", marginTop: 3 }}>
+            ยังไม่เพิ่ม/ไม่ครบ {summaryStats.scheduleMissing} เส้นทาง
+          </div>
+        </button>
+
+        <div style={{ background: "#FFFFFF", padding: "10px 14px" }}>
+          <div style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
             ค่าจ้างรวมต่อเดือน (ที่แสดง)
           </div>
           <div
             className="mono-num"
             style={{
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: 700,
               color: "#18181B",
-              marginTop: 4,
+              marginTop: 2,
             }}
           >
             ฿{formatMoney(filteredTotals.monthly)}
           </div>
-          <div className="mono-num" style={{ fontSize: 11.5, color: "#71717A", marginTop: 2 }}>
-            จาก {filteredAndSorted.length} เส้นทาง · {filteredTotals.vehicles} คัน
+          <div
+            className="mono-num"
+            style={{ fontSize: 11, color: "#C8102E", fontWeight: 600, marginTop: 1 }}
+          >
+            ตลอดสัญญา ฿{formatMoney(filteredTotals.total)}
+          </div>
+          <div className="mono-num" style={{ fontSize: 10.5, color: "#71717A", marginTop: 1 }}>
+            {filteredAndSorted.length} เส้นทาง · {filteredTotals.vehicles} คัน
           </div>
         </div>
 
-        <div style={{ background: "#FFFFFF", padding: "12px 16px" }}>
-          <div style={{ fontSize: 11.5, color: "#52525B", fontWeight: 600 }}>
-            มูลค่าสัญญาตลอดอายุรวม (ที่แสดง)
-          </div>
+        <button
+          type="button"
+          className={`bo-kpi-btn ${
+            statusFilter === "EXPIRING" ? "is-active" : ""
+          }`}
+          onClick={() =>
+            setStatusFilter((prev) =>
+              prev === "EXPIRING" ? "ALL" : "EXPIRING"
+            )
+          }
+          title="คลิกเพื่อกรองเฉพาะสัญญาที่ใกล้หมดอายุ (≤ 90 วัน) หรือเกินกำหนด"
+        >
           <div
-            className="mono-num"
             style={{
-              fontSize: 20,
-              fontWeight: 700,
-              color: "#C8102E",
-              marginTop: 4,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 6,
             }}
           >
-            ฿{formatMoney(filteredTotals.total)}
-          </div>
-          <div style={{ fontSize: 11.5, color: "#71717A", marginTop: 2 }}>
-            เฉพาะสัญญาใช้งานปัจจุบัน
-          </div>
-        </div>
-
-        <div style={{ background: "#FFFFFF", padding: "12px 16px" }}>
-          <div style={{ fontSize: 11.5, color: "#52525B", fontWeight: 600 }}>
-            ติดตามอายุสัญญา (≤ 90 วัน)
+            <span style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+              ติดตามอายุสัญญา (≤ 90 วัน)
+            </span>
+            <span
+              className="mono-num"
+              style={{
+                fontSize: 9.5,
+                color: statusFilter === "EXPIRING" ? "#C8102E" : "#A1A1AA",
+                fontWeight: 700,
+              }}
+            >
+              {statusFilter === "EXPIRING" ? "FILTERED" : "FILTER"}
+            </span>
           </div>
           <div
             className="mono-num"
             style={{
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: 700,
               color:
-                summaryStats.expired > 0 || summaryStats.expiring > 0
+                summaryStats.expired > 0
+                  ? "#991B1B"
+                  : summaryStats.expiring > 0
                   ? "#92400E"
                   : "#065F46",
-              marginTop: 4,
+              marginTop: 2,
             }}
           >
             {summaryStats.expiring + summaryStats.expired}{" "}
-            <span style={{ fontSize: 12.5, fontWeight: 500, color: "#52525B" }}>
+            <span style={{ fontSize: 12, fontWeight: 500, color: "#52525B" }}>
               เส้นทาง
             </span>
           </div>
-          <div style={{ fontSize: 11.5, color: "#71717A", marginTop: 2 }}>
+          <div style={{ fontSize: 11, color: "#71717A", marginTop: 1 }}>
             ใกล้หมด {summaryStats.expiring} · เกินกำหนด {summaryStats.expired}
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Filter & Search Toolbar */}
@@ -492,24 +769,25 @@ export function ContractsSummaryPage() {
         style={{
           background: "#FFFFFF",
           border: "1px solid #D6D3CE",
-          padding: "12px 14px",
-          marginBottom: 14,
+          padding: "8px 12px",
+          marginBottom: 10,
           display: "flex",
           alignItems: "center",
-          gap: 10,
+          gap: 8,
           flexWrap: "wrap",
+          flexShrink: 0,
         }}
       >
-        <div style={{ position: "relative", flex: "1 1 260px" }}>
+        <div style={{ position: "relative", flex: "1 1 220px" }}>
           <Search
             size={14}
             color="#71717A"
-            style={{ position: "absolute", left: 10, top: 11 }}
+            style={{ position: "absolute", left: 10, top: 10 }}
           />
           <input
             className="bo-input"
-            style={{ paddingLeft: 30, paddingRight: search ? 28 : 10 }}
-            placeholder="ค้นหารหัส, ชื่อเส้นทาง, เลขสัญญา, ผู้ว่าจ้าง, ผู้รับจ้าง, ทะเบียนรถ..."
+            style={{ height: 34, paddingLeft: 30, paddingRight: search ? 28 : 10, fontSize: 12.5 }}
+            placeholder="ค้นหารหัส, ชื่อเส้นทาง, เลขสัญญา, ผู้ว่าจ้าง, ผู้รับจ้าง, ทะเบียนรถ, ประเภทรถ..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -520,7 +798,7 @@ export function ContractsSummaryPage() {
               style={{
                 position: "absolute",
                 right: 6,
-                top: 7,
+                top: 6,
                 border: "none",
                 background: "transparent",
                 cursor: "pointer",
@@ -535,9 +813,10 @@ export function ContractsSummaryPage() {
           )}
         </div>
 
-        <div style={{ width: 220 }}>
+        <div style={{ width: 185 }}>
           <select
             className="bo-select"
+            style={{ height: 34, fontSize: 12.5 }}
             aria-label="กรองตามผู้ว่าจ้าง"
             value={employerFilter}
             onChange={(e) => setEmployerFilter(e.target.value)}
@@ -551,9 +830,10 @@ export function ContractsSummaryPage() {
           </select>
         </div>
 
-        <div style={{ width: 210 }}>
+        <div style={{ width: 175 }}>
           <select
             className="bo-select"
+            style={{ height: 34, fontSize: 12.5 }}
             aria-label="กรองตามสถานะตารางเวลา"
             value={scheduleFilter}
             onChange={(e) => setScheduleFilter(e.target.value as ScheduleFilter)}
@@ -568,12 +848,12 @@ export function ContractsSummaryPage() {
           </select>
         </div>
 
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
           {(
             [
               { key: "ALL", label: "ทั้งหมด" },
               { key: "ACTIVE", label: "มีสัญญาใช้งาน" },
-              { key: "EXPIRING", label: "ใกล้หมดอายุ/เกินกำหนด" },
+              { key: "EXPIRING", label: "ใกล้หมด/เกินกำหนด" },
               { key: "NONE", label: "ยังไม่มีสัญญา" },
             ] as const
           ).map((tab) => (
@@ -588,6 +868,18 @@ export function ContractsSummaryPage() {
               {tab.label}
             </button>
           ))}
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="bo-btn bo-btn-sm"
+              onClick={clearAllFilters}
+              title="ล้างตัวกรองทั้งหมด"
+              style={{ marginLeft: 2 }}
+            >
+              <RotateCcw size={12} />
+              <span>ล้างตัวกรอง</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -598,18 +890,25 @@ export function ContractsSummaryPage() {
           border: "1px solid #D6D3CE",
           borderRadius: 2,
           overflow: "hidden",
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
         }}
       >
         <div
           style={{
-            padding: "10px 14px",
+            padding: "7px 12px",
             background: "#FAF9F6",
             borderBottom: "1px solid #D6D3CE",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            fontSize: 12.5,
+            gap: 8,
+            flexWrap: "wrap",
+            fontSize: 12,
             color: "#52525B",
+            flexShrink: 0,
           }}
         >
           <span>
@@ -617,20 +916,28 @@ export function ContractsSummaryPage() {
             <strong className="mono-num" style={{ color: "#18181B" }}>
               {filteredAndSorted.length}
             </strong>{" "}
-            เส้นทาง
+            จาก{" "}
+            <span className="mono-num">{routes.length}</span> เส้นทาง
           </span>
-          <span>คลิกที่แถวเพื่อเปิด Modal ดูรายละเอียดทั้งหมดของเส้นทาง</span>
+          <span>คลิกที่แถวเพื่อดูรายละเอียดสัญญา หรือคลิกไอคอนด้านขวาเพื่อเปิดหน้าจัดการทันที</span>
         </div>
 
-        <div style={{ overflowX: "auto" }}>
+        <div
+          className="bo-scroll"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: "auto",
+          }}
+        >
           <table
             style={{
               width: "100%",
               borderCollapse: "collapse",
-              fontSize: 13,
+              fontSize: 12.5,
             }}
           >
-            <thead>
+            <thead style={{ position: "sticky", top: 0, zIndex: 2 }}>
               <tr
                 style={{
                   background: "#F7F6F2",
@@ -640,7 +947,7 @@ export function ContractsSummaryPage() {
                   color: "#52525B",
                 }}
               >
-                <th style={{ padding: "10px 12px", width: 72 }}>
+                <th style={{ padding: "8px 8px", width: 52, whiteSpace: "nowrap" }}>
                   <button
                     type="button"
                     onClick={() => toggleSort("route_code")}
@@ -654,17 +961,17 @@ export function ContractsSummaryPage() {
                       cursor: "pointer",
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: 4,
+                      gap: 3,
                     }}
                   >
                     <span>รหัส</span>
                     {renderSortIcon("route_code")}
                   </button>
                 </th>
-                <th style={{ padding: "10px 12px", minWidth: 210 }}>
+                <th style={{ padding: "8px 8px" }}>
                   ชื่อเส้นทาง
                 </th>
-                <th style={{ padding: "10px 12px", minWidth: 130 }}>
+                <th style={{ padding: "8px 8px", whiteSpace: "nowrap" }}>
                   <button
                     type="button"
                     onClick={() => toggleSort("employer_name")}
@@ -678,23 +985,20 @@ export function ContractsSummaryPage() {
                       cursor: "pointer",
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: 4,
+                      gap: 3,
                     }}
                   >
                     <span>ผู้ว่าจ้าง</span>
                     {renderSortIcon("employer_name")}
                   </button>
                 </th>
-                <th style={{ padding: "10px 12px", minWidth: 190 }}>
+                <th style={{ padding: "8px 8px" }}>
                   ผู้รับจ้าง
                 </th>
-                <th style={{ padding: "10px 12px", minWidth: 150 }}>
-                  ทะเบียนรถ
+                <th style={{ padding: "8px 8px", whiteSpace: "nowrap" }}>
+                  ทะเบียน / ประเภทรถ
                 </th>
-                <th style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
-                  วันเริ่มต้น
-                </th>
-                <th style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
+                <th style={{ padding: "8px 8px", whiteSpace: "nowrap" }}>
                   <button
                     type="button"
                     onClick={() => toggleSort("end_date")}
@@ -708,19 +1012,16 @@ export function ContractsSummaryPage() {
                       cursor: "pointer",
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: 4,
+                      gap: 3,
                     }}
                   >
-                    <span>วันสิ้นสุด</span>
+                    <span>ช่วงสัญญา</span>
                     {renderSortIcon("end_date")}
                   </button>
                 </th>
-                <th style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
-                  ระยะเวลาสัญญา
-                </th>
                 <th
                   style={{
-                    padding: "10px 12px",
+                    padding: "8px 8px",
                     textAlign: "right",
                     whiteSpace: "nowrap",
                   }}
@@ -738,38 +1039,81 @@ export function ContractsSummaryPage() {
                       cursor: "pointer",
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: 4,
+                      gap: 3,
                     }}
                   >
                     <span>ค่าจ้าง/เดือน</span>
                     {renderSortIcon("monthly_fee")}
                   </button>
                 </th>
-                <th style={{ padding: "10px 12px", textAlign: "center", whiteSpace: "nowrap" }}>
-                  ตารางเวลาเข้า-ออก
+                <th style={{ padding: "8px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
+                  ตารางเวลา
                 </th>
-                <th style={{ padding: "10px 12px", textAlign: "center" }}>
+                <th style={{ padding: "8px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
                   สถานะ
+                </th>
+                <th style={{ padding: "8px 8px", textAlign: "center", width: 46, whiteSpace: "nowrap" }}>
+                  จัดการ
                 </th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr>
-                  <td
-                    colSpan={11}
-                    style={{ padding: 32, textAlign: "center", color: "#71717A" }}
-                  >
-                    กำลังโหลดข้อมูลสรุปสัญญา...
-                  </td>
-                </tr>
+                Array.from({ length: 8 }).map((_, idx) => (
+                  <tr key={`skel-${idx}`} style={{ borderBottom: "1px solid #E7E5E0" }}>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 14, width: 32 }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 14, width: "78%", marginBottom: 4 }} />
+                      <div className="bo-skeleton" style={{ height: 10, width: "45%" }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 14, width: 76 }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 14, width: 110 }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 18, width: 80 }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 14, width: 118, marginBottom: 4 }} />
+                      <div className="bo-skeleton" style={{ height: 10, width: 86 }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 14, width: 74, marginLeft: "auto" }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 18, width: 84, margin: "0 auto" }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 18, width: 56, margin: "0 auto" }} />
+                    </td>
+                    <td style={{ padding: "9px 8px" }}>
+                      <div className="bo-skeleton" style={{ height: 24, width: 24, margin: "0 auto" }} />
+                    </td>
+                  </tr>
+                ))
               ) : filteredAndSorted.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={11}
-                    style={{ padding: 32, textAlign: "center", color: "#71717A" }}
+                    colSpan={10}
+                    style={{ padding: 36, textAlign: "center", color: "#71717A" }}
                   >
-                    ไม่พบข้อมูลเส้นทางตามเงื่อนไขที่กรอง
+                    <div style={{ marginBottom: hasActiveFilters ? 10 : 0 }}>
+                      ไม่พบข้อมูลเส้นทางตามเงื่อนไขที่กรอง
+                    </div>
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        className="bo-btn bo-btn-sm"
+                        onClick={clearAllFilters}
+                      >
+                        <RotateCcw size={12} />
+                        <span>ล้างตัวกรองทั้งหมด</span>
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -790,9 +1134,10 @@ export function ContractsSummaryPage() {
                         <td
                           className="mono-num"
                           style={{
-                            padding: "11px 12px",
+                            padding: "8px 8px",
                             fontWeight: 700,
                             color: "#C8102E",
+                            whiteSpace: "nowrap",
                             borderLeft: r.active_contract_id
                               ? "3px solid #C8102E"
                               : "3px solid transparent",
@@ -800,57 +1145,98 @@ export function ContractsSummaryPage() {
                         >
                           {r.route_code}
                         </td>
-                        <td style={{ padding: "11px 12px" }}>
-                          <div style={{ fontWeight: 700, color: "#18181B" }}>
+                        <td style={{ padding: "8px 8px" }}>
+                          <div style={{ fontWeight: 700, color: "#18181B", lineHeight: 1.3 }}>
                             {r.name}
                           </div>
                           {r.contract_number && (
                             <div
                               className="mono-num"
-                              style={{ fontSize: 11, color: "#71717A" }}
+                              style={{ fontSize: 10.5, color: "#71717A", marginTop: 1 }}
                             >
                               สัญญา {r.contract_number}
                             </div>
                           )}
                         </td>
-                        <td style={{ padding: "11px 12px", color: "#18181B" }}>
+                        <td style={{ padding: "8px 8px", color: "#18181B", whiteSpace: "nowrap" }}>
                           {r.employer_name || (
                             <span style={{ color: "#A1A1AA" }}>-</span>
                           )}
                         </td>
-                        <td style={{ padding: "11px 12px", color: "#18181B" }}>
+                        <td style={{ padding: "8px 8px", color: "#18181B", lineHeight: 1.3 }}>
                           {r.vendor_name || (
                             <span style={{ color: "#A1A1AA" }}>-</span>
                           )}
                         </td>
-                        <td style={{ padding: "11px 12px" }}>
+                        <td style={{ padding: "8px 8px" }}>
                           {r.vehicle_plates && r.vehicle_plates.length > 0 ? (
                             <div
                               style={{
                                 display: "flex",
-                                flexWrap: "wrap",
+                                flexDirection: "column",
+                                alignItems: "flex-start",
                                 gap: 4,
                               }}
                             >
-                              {r.vehicle_plates.map((plate, idx) => (
-                                <span
-                                  key={`${r.id}-plate-${idx}`}
-                                  className="mono-num"
-                                  style={{
-                                    display: "inline-block",
-                                    padding: "2px 6px",
-                                    background: "#F7F6F2",
-                                    border: "1px solid #D6D3CE",
-                                    borderRadius: 2,
-                                    fontSize: 11.5,
-                                    fontWeight: 600,
-                                    color: "#18181B",
-                                    whiteSpace: "nowrap",
-                                  }}
-                                >
-                                  {plate}
-                                </span>
-                              ))}
+                              {r.vehicle_plates.map((plate, idx) => {
+                                const rawType = (r.vehicle_types?.[idx] ?? "").trim();
+                                const vStyle = rawType ? getVehicleTypeVisual(rawType) : null;
+                                return (
+                                  <div
+                                    key={`${r.id}-plate-${idx}`}
+                                    style={{
+                                      display: "inline-flex",
+                                      flexDirection: "column",
+                                      borderRadius: 2,
+                                      border: "1px solid #D6D3CE",
+                                      borderLeft: `3px solid ${vStyle ? vStyle.accentBar : "#D6D3CE"}`,
+                                      background: "#FFFFFF",
+                                      overflow: "hidden",
+                                    }}
+                                  >
+                                    <span
+                                      className="mono-num"
+                                      style={{
+                                        padding: "2px 8px",
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                        color: "#18181B",
+                                        letterSpacing: "0.01em",
+                                        whiteSpace: "nowrap",
+                                        lineHeight: 1.3,
+                                      }}
+                                    >
+                                      {plate}
+                                    </span>
+                                    {vStyle && (
+                                      <span
+                                        className="mono-num"
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: 4,
+                                          padding: "2px 8px",
+                                          background: "#F7F6F2",
+                                          borderTop: "1px solid #E4E4E7",
+                                          color: "#52525B",
+                                          fontSize: 10,
+                                          fontWeight: 600,
+                                          whiteSpace: "nowrap",
+                                          lineHeight: 1.25,
+                                        }}
+                                      >
+                                        <Truck
+                                          size={10}
+                                          color="#52525B"
+                                          strokeWidth={2}
+                                          style={{ flexShrink: 0 }}
+                                        />
+                                        <span>{vStyle.label}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           ) : (
                             <span style={{ color: "#A1A1AA" }}>-</span>
@@ -858,51 +1244,44 @@ export function ContractsSummaryPage() {
                         </td>
                         <td
                           className="mono-num"
-                          style={{ padding: "11px 12px", whiteSpace: "nowrap" }}
+                          style={{ padding: "8px 8px", whiteSpace: "nowrap" }}
                         >
-                          {r.start_date ? (
-                            formatDateThaiShort(r.start_date)
-                          ) : (
-                            <span style={{ color: "#A1A1AA" }}>-</span>
-                          )}
-                        </td>
-                        <td
-                          className="mono-num"
-                          style={{ padding: "11px 12px", whiteSpace: "nowrap" }}
-                        >
-                          {r.end_date ? (
+                          {r.start_date || r.end_date ? (
                             <div>
-                              <div>{formatDateThaiShort(r.end_date)}</div>
-                              {(expiring || expired) && (
-                                <div
-                                  style={{
-                                    fontSize: 10.5,
-                                    fontWeight: 700,
-                                    color: expired ? "#991B1B" : "#92400E",
-                                  }}
-                                >
-                                  {expired
-                                    ? `เกินกำหนด ${Math.abs(days!)} วัน`
-                                    : `เหลือ ${days} วัน`}
-                                </div>
-                              )}
+                              <div style={{ fontSize: 11.5, color: "#18181B" }}>
+                                {r.start_date ? formatDateThaiShort(r.start_date) : "-"}
+                                {" – "}
+                                {r.end_date ? formatDateThaiShort(r.end_date) : "-"}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 10.5,
+                                  color: "#71717A",
+                                  marginTop: 1,
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                }}
+                              >
+                                {r.total_months !== null && (
+                                  <span>
+                                    {r.duration_years ?? 0} ปี {r.duration_months ?? 0} ด. ({r.total_months} ด.)
+                                  </span>
+                                )}
+                                {(expiring || expired) && (
+                                  <span
+                                    style={{
+                                      fontWeight: 700,
+                                      color: expired ? "#991B1B" : "#92400E",
+                                    }}
+                                  >
+                                    {expired
+                                      ? `· เกิน ${Math.abs(days!)} วัน`
+                                      : `· เหลือ ${days} วัน`}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          ) : (
-                            <span style={{ color: "#A1A1AA" }}>-</span>
-                          )}
-                        </td>
-                        <td
-                          className="mono-num"
-                          style={{ padding: "11px 12px", whiteSpace: "nowrap" }}
-                        >
-                          {r.total_months !== null ? (
-                            <>
-                              {r.duration_years ?? 0} ปี{" "}
-                              {r.duration_months ?? 0} ด.{" "}
-                              <span style={{ color: "#71717A", fontSize: 11.5 }}>
-                                ({r.total_months} ด.)
-                              </span>
-                            </>
                           ) : (
                             <span style={{ color: "#A1A1AA" }}>-</span>
                           )}
@@ -910,7 +1289,7 @@ export function ContractsSummaryPage() {
                         <td
                           className="mono-num"
                           style={{
-                            padding: "11px 12px",
+                            padding: "8px 8px",
                             textAlign: "right",
                             fontWeight: 700,
                             color: "#18181B",
@@ -923,16 +1302,20 @@ export function ContractsSummaryPage() {
                             <span style={{ color: "#A1A1AA" }}>-</span>
                           )}
                         </td>
-                        <td style={{ padding: "11px 12px", textAlign: "center", whiteSpace: "nowrap" }}>
+                        <td style={{ padding: "8px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
                           {(() => {
                             const st = getRouteScheduleState(r);
+                            const multiPrefix =
+                              (r.schedule_count ?? 1) > 1
+                                ? `${r.schedule_count} ตาราง · `
+                                : "";
                             if (st === "NO_CONTRACT") {
                               return <span style={{ color: "#A1A1AA" }}>-</span>;
                             }
                             if (st === "UNKNOWN") {
                               return (
-                                <span style={{ color: "#71717A", fontSize: 11.5 }}>
-                                  กำลังตรวจสอบ...
+                                <span style={{ color: "#71717A", fontSize: 11 }}>
+                                  ตรวจสอบ...
                                 </span>
                               );
                             }
@@ -940,7 +1323,7 @@ export function ContractsSummaryPage() {
                               return (
                                 <span className="badge badge-active">
                                   <Clock size={10} />
-                                  เพิ่มแล้ว ({r.stop_count} จุด)
+                                  เพิ่มแล้ว ({multiPrefix}{r.stop_count} จุด)
                                 </span>
                               );
                             }
@@ -948,7 +1331,7 @@ export function ContractsSummaryPage() {
                               return (
                                 <span className="badge badge-warn">
                                   <Clock size={10} />
-                                  ไม่ครบ ({r.timed_stop_count}/{r.stop_count})
+                                  ไม่ครบ ({multiPrefix}{r.timed_stop_count}/{r.stop_count})
                                 </span>
                               );
                             }
@@ -962,7 +1345,7 @@ export function ContractsSummaryPage() {
                                     borderColor: "#FCA5A5",
                                   }}
                                 >
-                                  ยังไม่ลงเวลา ({r.stop_count} จุด)
+                                  ยังไม่ลงเวลา ({multiPrefix}{r.stop_count} จุด)
                                 </span>
                               );
                             }
@@ -980,7 +1363,7 @@ export function ContractsSummaryPage() {
                             );
                           })()}
                         </td>
-                        <td style={{ padding: "11px 12px", textAlign: "center" }}>
+                        <td style={{ padding: "8px 8px", textAlign: "center", whiteSpace: "nowrap" }}>
                           {r.active_contract_id ? (
                             expired ? (
                               <span className="badge badge-expired">
@@ -1000,6 +1383,18 @@ export function ContractsSummaryPage() {
                             </span>
                           )}
                         </td>
+                        <td
+                          style={{ padding: "8px 8px", textAlign: "center" }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Link
+                            to={`/backoffice/routes?routeId=${r.id}`}
+                            className="bo-icon-btn"
+                            title={`เปิดจัดการเส้นทาง ${r.route_code}`}
+                          >
+                            <ExternalLink size={13} />
+                          </Link>
+                        </td>
                       </tr>
                     );
                   })}
@@ -1010,9 +1405,12 @@ export function ContractsSummaryPage() {
                       background: "#18181B",
                       color: "#FFFFFF",
                       fontWeight: 700,
+                      position: "sticky",
+                      bottom: 0,
+                      zIndex: 2,
                     }}
                   >
-                    <td colSpan={8} style={{ padding: "11px 12px" }}>
+                    <td colSpan={6} style={{ padding: "9px 10px" }}>
                       SUMMARY TOTAL ({filteredAndSorted.length} เส้นทาง ·{" "}
                       {filteredTotals.vehicles} คัน · มูลค่าตลอดอายุสัญญารวม{" "}
                       <span className="mono-num" style={{ color: "#FCD34D" }}>
@@ -1023,7 +1421,7 @@ export function ContractsSummaryPage() {
                     <td
                       className="mono-num"
                       style={{
-                        padding: "11px 12px",
+                        padding: "9px 8px",
                         textAlign: "right",
                         color: "#FCD34D",
                         whiteSpace: "nowrap",
@@ -1031,7 +1429,7 @@ export function ContractsSummaryPage() {
                     >
                       ฿{formatMoney(filteredTotals.monthly)}
                     </td>
-                    <td colSpan={2} style={{ padding: "11px 12px" }} />
+                    <td colSpan={3} style={{ padding: "9px 8px" }} />
                   </tr>
                 </>
               )}
@@ -1051,14 +1449,14 @@ export function ContractsSummaryPage() {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            padding: 16,
+            padding: 12,
           }}
           onClick={() => setModalRoute(null)}
         >
           <div
             style={{
-              width: "min(880px, 100%)",
-              maxHeight: "calc(100vh - 32px)",
+              width: "min(1260px, calc(100vw - 24px))",
+              maxHeight: "calc(100vh - 24px)",
               background: "#FFFFFF",
               border: "1px solid #D6D3CE",
               borderTop: "3px solid #C8102E",
@@ -1196,7 +1594,7 @@ export function ContractsSummaryPage() {
             )}
 
             {/* Modal Body */}
-            <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
+            <div className="bo-scroll" style={{ flex: 1, overflowY: "auto", padding: 20 }}>
               {loadingModal ? (
                 <div
                   style={{
@@ -1516,13 +1914,19 @@ export function ContractsSummaryPage() {
                           <th style={{ padding: "7px 10px", width: 50 }}>#</th>
                           <th style={{ padding: "7px 10px" }}>ทะเบียนรถ</th>
                           <th style={{ padding: "7px 10px" }}>ประเภทรถ</th>
+                          <th style={{ padding: "7px 10px", textAlign: "right" }}>
+                            ปริมาตรบรรทุก
+                          </th>
+                          <th style={{ padding: "7px 10px", textAlign: "right" }}>
+                            อัตราสิ้นเปลือง
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
                         {activeModalContract.vehicles.length === 0 ? (
                           <tr>
                             <td
-                              colSpan={3}
+                              colSpan={5}
                               style={{
                                 padding: 14,
                                 textAlign: "center",
@@ -1554,13 +1958,63 @@ export function ContractsSummaryPage() {
                               >
                                 {v.license_plate}
                               </td>
+                              <td style={{ padding: "7px 10px" }}>
+                                {v.vehicle_type ? (() => {
+                                  const vStyle = getVehicleTypeVisual(v.vehicle_type);
+                                  return (
+                                    <span
+                                      className="mono-num"
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 5,
+                                        padding: "2px 8px",
+                                        borderRadius: 2,
+                                        background: "#F7F6F2",
+                                        border: "1px solid #D6D3CE",
+                                        borderLeft: `3px solid ${vStyle.accentBar}`,
+                                        color: "#18181B",
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        whiteSpace: "nowrap",
+                                      }}
+                                    >
+                                      <Truck
+                                        size={11}
+                                        color="#52525B"
+                                        strokeWidth={2}
+                                        style={{ flexShrink: 0 }}
+                                      />
+                                      <span>{vStyle.label}</span>
+                                    </span>
+                                  );
+                                })() : (
+                                  <span style={{ color: "#A1A1AA" }}>-</span>
+                                )}
+                              </td>
                               <td
+                                className="mono-num"
                                 style={{
                                   padding: "7px 10px",
+                                  textAlign: "right",
+                                  color: "#18181B",
+                                }}
+                              >
+                                {v.cargo_volume_m3 != null
+                                  ? `${Number(v.cargo_volume_m3).toFixed(2)} ลบ.ม.`
+                                  : "-"}
+                              </td>
+                              <td
+                                className="mono-num"
+                                style={{
+                                  padding: "7px 10px",
+                                  textAlign: "right",
                                   color: "#52525B",
                                 }}
                               >
-                                {v.vehicle_type || "-"}
+                                {v.fuel_consumption_km_per_l != null
+                                  ? `${Number(v.fuel_consumption_km_per_l)} กม./ลิตร`
+                                  : "-"}
                               </td>
                             </tr>
                           ))
@@ -1625,6 +2079,16 @@ export function ContractsSummaryPage() {
               }}
             >
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {activeModalContract && (
+                  <button
+                    type="button"
+                    className="bo-btn"
+                    onClick={() => printContractTimetable(activeModalContract)}
+                  >
+                    <Printer size={14} />
+                    <span>พิมพ์ใบตาราง A4</span>
+                  </button>
+                )}
                 {activeModalContract?.pdf_url ? (
                   <a
                     href={activeModalContract.pdf_url}

@@ -5,15 +5,18 @@ use axum::{
     extract::DefaultBodyLimit,
     http::{StatusCode, Uri},
     middleware,
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse},
     routing::{get, post, put},
 };
 use serde_json::json;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
 use crate::{
-    auth::{login, logout, me, require_auth},
-    handlers::{contracts, map, post_offices, routes},
+    auth::{list_active_sessions, login, logout, me, require_auth, revoke_session},
+    handlers::{analytics, audit, contracts, data_quality, map, post_offices, routes, users},
+    security::{
+        client_handshake, get_security_status, robots_txt, security_guard_middleware, unban_ip,
+    },
     state::AppState,
 };
 
@@ -46,17 +49,41 @@ pub fn build_router(state: AppState, frontend_dist: PathBuf) -> Router {
             post(contracts::upload_contract_pdf)
                 .layer(DefaultBodyLimit::max(30 * 1024 * 1024)),
         )
+        .route("/analytics", get(analytics::get_fleet_analytics))
+        .route(
+            "/analytics/fuel-price",
+            get(analytics::get_diesel_b20_price),
+        )
+        .route("/data-quality", get(data_quality::get_data_quality_report))
+        .route("/audit-logs", get(audit::list_audit_logs))
+        .route("/security/status", get(get_security_status))
+        .route("/security/unban", post(unban_ip))
+        .route("/sessions", get(list_active_sessions))
+        .route("/sessions/{session_key}", axum::routing::delete(revoke_session))
+        .route("/users", get(users::list_users).post(users::create_user))
+        .route(
+            "/users/{id}",
+            put(users::update_user).delete(users::delete_user),
+        )
+        .route("/change-password", post(users::change_own_password))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let api_router = Router::new()
+        .route("/security/handshake", get(client_handshake))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
         .route("/map/active-routes", get(map::get_active_routes))
-        .route("/map/route-geometry", post(map::save_route_geometry))
+        .route("/map/analytics", get(analytics::get_fleet_analytics))
+        .route("/map/fuel-price", get(analytics::get_diesel_b20_price))
+        .route(
+            "/map/route-geometry",
+            post(map::save_route_geometry).layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
         .route("/contracts/{id}", get(contracts::get_contract_detail))
         .route("/contracts/{id}/pdf", get(contracts::download_contract_pdf))
-        .nest("/backoffice", backoffice_api);
+        .nest("/backoffice", backoffice_api)
+        .layer(DefaultBodyLimit::max(512 * 1024));
 
     let assets_dir = frontend_dist.join("assets");
     let index_path = frontend_dist.join("index.html");
@@ -82,12 +109,15 @@ pub fn build_router(state: AppState, frontend_dist: PathBuf) -> Router {
         }
     };
 
-    let _unused: Option<Response> = None;
-
     Router::new()
+        .route("/robots.txt", get(robots_txt))
         .nest("/api", api_router)
         .nest_service("/assets", ServeDir::new(assets_dir))
         .fallback(spa_fallback)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_guard_middleware,
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

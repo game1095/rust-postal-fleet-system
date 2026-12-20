@@ -2,11 +2,15 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
+  Check,
   Clock,
+  Copy,
   Edit3,
   FileText,
   History,
+  Lock,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Trash2,
@@ -14,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { swal } from "../utils/swal";
 import { ContractFormModal } from "../components/ContractFormModal";
 import { ContractHistoryDrawer } from "../components/ContractHistoryDrawer";
 import {
@@ -33,6 +38,7 @@ import {
   formatMoney,
   formatNumber,
 } from "../utils/contractCalc";
+import { printContractTimetable } from "../utils/printTimetable";
 
 interface Props {
   user: AuthUser;
@@ -75,8 +81,20 @@ export function RoutesPage({ user }: Props) {
     "replace" | "edit" | null
   >(null);
   const [drawerContract, setDrawerContract] = useState<ContractDetail | null>(
-    null
+    null,
   );
+  const [copiedContractNo, setCopiedContractNo] = useState(false);
+
+  const handleCopyContractNumber = (contractNo: string) => {
+    if (!navigator.clipboard) return;
+    navigator.clipboard
+      .writeText(contractNo)
+      .then(() => {
+        setCopiedContractNo(true);
+        setTimeout(() => setCopiedContractNo(false), 1600);
+      })
+      .catch(() => {});
+  };
 
   const loadRoutes = async (preferRouteId?: string) => {
     setLoadingRoutes(true);
@@ -91,8 +109,8 @@ export function RoutesPage({ user }: Props) {
         preferRouteId && rList.some((r) => r.id === preferRouteId)
           ? preferRouteId
           : selectedRouteId && rList.some((r) => r.id === selectedRouteId)
-          ? selectedRouteId
-          : rList[0]?.id ?? null;
+            ? selectedRouteId
+            : (rList[0]?.id ?? null);
       setSelectedRouteId(nextId);
     } catch (err) {
       console.error(err);
@@ -130,7 +148,7 @@ export function RoutesPage({ user }: Props) {
 
   const employerOptions = useMemo(
     () => buildEmployerFilterOptions(routes),
-    [routes]
+    [routes],
   );
 
   const statusCounts = useMemo(() => {
@@ -219,7 +237,7 @@ export function RoutesPage({ user }: Props) {
       ) {
         ev.preventDefault();
         const currentIdx = filteredRoutes.findIndex(
-          (r) => r.id === selectedRouteId
+          (r) => r.id === selectedRouteId,
         );
         const delta = ev.key === "ArrowDown" ? 1 : -1;
         const nextIdx =
@@ -247,15 +265,15 @@ export function RoutesPage({ user }: Props) {
 
   const selectedRouteSummary = useMemo(
     () => routes.find((r) => r.id === selectedRouteId) ?? null,
-    [routes, selectedRouteId]
+    [routes, selectedRouteId],
   );
 
   const activeContractDetail = useMemo(
     () =>
       history?.contracts.find(
-        (c) => c.id === history.active_contract_id || c.status === "ACTIVE"
+        (c) => c.id === history.active_contract_id || c.status === "ACTIVE",
       ) ?? null,
-    [history]
+    [history],
   );
 
   const handleCreateRoute = async (e: FormEvent) => {
@@ -270,26 +288,38 @@ export function RoutesPage({ user }: Props) {
       setNewRouteName("");
       setShowNewRoute(false);
       await loadRoutes(created.id);
+      swal.toast({
+        icon: "success",
+        title: "สร้างเส้นทางขนส่งใหม่เรียบร้อย",
+        text: `[${created.route_code}] ${created.name}`,
+      });
     } catch (err) {
-      setRouteError(
-        err instanceof Error ? err.message : "เพิ่มเส้นทางไม่สำเร็จ"
-      );
+      const msg = err instanceof Error ? err.message : "เพิ่มเส้นทางไม่สำเร็จ";
+      setRouteError(msg);
+      void swal.error("เพิ่มเส้นทางไม่สำเร็จ", msg);
     }
   };
 
   const handleSaveRouteName = async () => {
     if (!selectedRouteId || editingRouteName === null) return;
     setRouteError(null);
+    const updatedName = editingRouteName;
     try {
-      await api.updateRoute(selectedRouteId, { name: editingRouteName });
+      await api.updateRoute(selectedRouteId, { name: updatedName });
       setEditingRouteName(null);
       await loadRoutes(selectedRouteId);
       const h = await api.getRouteHistory(selectedRouteId);
       setHistory(h);
+      swal.toast({
+        icon: "success",
+        title: "บันทึกชื่อเส้นทางเรียบร้อย",
+        text: updatedName,
+      });
     } catch (err) {
-      setRouteError(
-        err instanceof Error ? err.message : "แก้ไขชื่อเส้นทางไม่สำเร็จ"
-      );
+      const msg =
+        err instanceof Error ? err.message : "แก้ไขชื่อเส้นทางไม่สำเร็จ";
+      setRouteError(msg);
+      void swal.error("แก้ไขชื่อเส้นทางไม่สำเร็จ", msg);
     }
   };
 
@@ -302,6 +332,7 @@ export function RoutesPage({ user }: Props) {
 
   const handleDeleteRoute = async () => {
     if (!selectedRouteSummary) return;
+    const deletedLabel = `[${selectedRouteSummary.route_code}] ${selectedRouteSummary.name}`;
     setDeletingRoute(true);
     setRouteError(null);
     try {
@@ -310,9 +341,16 @@ export function RoutesPage({ user }: Props) {
       setHistory(null);
       setSelectedRouteId(null);
       await loadRoutes();
+      swal.toast({
+        icon: "success",
+        title: "ลบเส้นทางขนส่งเรียบร้อย",
+        text: deletedLabel,
+      });
     } catch (err) {
-      setRouteError(err instanceof Error ? err.message : "ลบเส้นทางไม่สำเร็จ");
+      const msg = err instanceof Error ? err.message : "ลบเส้นทางไม่สำเร็จ";
+      setRouteError(msg);
       setConfirmDeleteRoute(false);
+      void swal.error("ลบเส้นทางไม่สำเร็จ", msg);
     } finally {
       setDeletingRoute(false);
     }
@@ -320,6 +358,7 @@ export function RoutesPage({ user }: Props) {
 
   const handleDeleteContract = async () => {
     if (!confirmDeleteContract) return;
+    const deletedContractNo = confirmDeleteContract.contract_number;
     setDeletingContract(true);
     setRouteError(null);
     try {
@@ -329,9 +368,16 @@ export function RoutesPage({ user }: Props) {
       }
       setConfirmDeleteContract(null);
       await refreshSelectedRoute();
+      swal.toast({
+        icon: "success",
+        title: "ลบสัญญาเรียบร้อย",
+        text: `เลขที่สัญญา ${deletedContractNo}`,
+      });
     } catch (err) {
-      setRouteError(err instanceof Error ? err.message : "ลบสัญญาไม่สำเร็จ");
+      const msg = err instanceof Error ? err.message : "ลบสัญญาไม่สำเร็จ";
+      setRouteError(msg);
       setConfirmDeleteContract(null);
+      void swal.error("ลบสัญญาไม่สำเร็จ", msg);
     } finally {
       setDeletingContract(false);
     }
@@ -349,7 +395,7 @@ export function RoutesPage({ user }: Props) {
   };
 
   return (
-    <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
+    <div style={{ display: "flex", height: "100%", overflow: "hidden" }}>
       {/* Left Master Panel: Swiss Ledger Route List */}
       <div
         style={{
@@ -549,10 +595,49 @@ export function RoutesPage({ user }: Props) {
         </div>
 
         {/* Scrollable Route List */}
-        <div style={{ flex: 1, overflowY: "auto" }}>
+        <div className="bo-scroll" style={{ flex: 1, overflowY: "auto" }}>
           {loadingRoutes ? (
-            <div style={{ padding: 20, fontSize: 13, color: "#71717A" }}>
-              กำลังโหลดเส้นทาง...
+            <div
+              style={{
+                padding: 14,
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div
+                  key={i}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                    paddingBottom: 10,
+                    borderBottom: "1px solid #E7E5E0",
+                  }}
+                >
+                  <div
+                    style={{ display: "flex", justifyContent: "space-between" }}
+                  >
+                    <div
+                      className="bo-skeleton"
+                      style={{ width: 52, height: 14 }}
+                    />
+                    <div
+                      className="bo-skeleton"
+                      style={{ width: 64, height: 14 }}
+                    />
+                  </div>
+                  <div
+                    className="bo-skeleton"
+                    style={{ width: "85%", height: 16 }}
+                  />
+                  <div
+                    className="bo-skeleton"
+                    style={{ width: "60%", height: 12 }}
+                  />
+                </div>
+              ))}
             </div>
           ) : filteredRoutes.length === 0 ? (
             <div
@@ -664,18 +749,68 @@ export function RoutesPage({ user }: Props) {
                   {r.employer_name && (
                     <div
                       style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 6,
                         fontSize: 11,
                         color: "#71717A",
-                        marginTop: 2,
+                        marginTop: 3,
                       }}
                     >
-                      {r.employer_name}
-                      {r.history_count > 1 && (
-                        <span className="mono-num">
-                          {" "}
-                          · {r.history_count} สัญญา
-                        </span>
-                      )}
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {r.employer_name}
+                        {r.history_count > 1 && (
+                          <span className="mono-num">
+                            {" "}
+                            · {r.history_count} สัญญา
+                          </span>
+                        )}
+                      </span>
+                      {r.active_contract_id &&
+                        r.stop_count !== undefined &&
+                        r.timed_stop_count !== undefined && (
+                          <span
+                            className="mono-num"
+                            title={
+                              r.stop_count > 0 &&
+                              r.timed_stop_count >= r.stop_count
+                                ? `ลงเวลาเข้า-ออกครบ ${r.stop_count} จุด`
+                                : "ยังลงตารางเวลาเข้า-ออกไม่ครบ"
+                            }
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 3,
+                              fontSize: 10,
+                              fontWeight: 600,
+                              flexShrink: 0,
+                              color:
+                                r.stop_count > 0 &&
+                                r.timed_stop_count >= r.stop_count
+                                  ? "#065F46"
+                                  : "#991B1B",
+                            }}
+                          >
+                            <Clock size={10} />
+                            <span>
+                              {r.stop_count > 0 &&
+                              r.timed_stop_count >= r.stop_count
+                                ? (r.schedule_count ?? 1) > 1
+                                  ? `${r.schedule_count} ตาราง · ${r.stop_count} จุด`
+                                  : `${r.stop_count} จุด`
+                                : (r.schedule_count ?? 1) > 1
+                                  ? `${r.schedule_count} ตาราง · รอเวลา`
+                                  : "รอเวลา"}
+                            </span>
+                          </span>
+                        )}
                     </div>
                   )}
                 </button>
@@ -686,24 +821,39 @@ export function RoutesPage({ user }: Props) {
 
         {/* Keyboard Shortcut Hint Footer */}
         <div
-          className="mono-num"
           style={{
-            padding: "7px 14px",
+            padding: "7px 12px",
             borderTop: "1px solid #D6D3CE",
-            background: "#F7F6F2",
+            background: "#F4F2EC",
             fontSize: 10.5,
             color: "#52525B",
             display: "flex",
             justifyContent: "space-between",
+            alignItems: "center",
+            gap: 6,
           }}
         >
-          <span>↑/↓ เปลี่ยนเส้นทาง</span>
-          <span>/ ค้นหา · ESC ยกเลิก</span>
+          <span
+            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+          >
+            <kbd className="bo-kbd">↑</kbd>
+            <kbd className="bo-kbd">↓</kbd>
+            <span>เลือกเส้นทาง</span>
+          </span>
+          <span
+            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+          >
+            <kbd className="bo-kbd">/</kbd>
+            <span>ค้นหา</span>
+            <kbd className="bo-kbd">ESC</kbd>
+            <span>ยกเลิก</span>
+          </span>
         </div>
       </div>
 
       {/* Right Workspace: Official Ledger Canvas */}
       <div
+        className="bo-scroll"
         style={{
           flex: 1,
           overflowY: "auto",
@@ -753,7 +903,8 @@ export function RoutesPage({ user }: Props) {
               fontSize: 13.5,
             }}
           >
-            เลือกเส้นทางขนส่งจากรายการด้านซ้าย เพื่อดูสัญญาปัจจุบันและประวัติสัญญา
+            เลือกเส้นทางขนส่งจากรายการด้านซ้าย
+            เพื่อดูสัญญาปัจจุบันและประวัติสัญญา
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -876,7 +1027,11 @@ export function RoutesPage({ user }: Props) {
                           <button
                             type="button"
                             className="bo-btn bo-btn-sm"
-                            style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                            style={{
+                              height: 26,
+                              padding: "0 8px",
+                              fontSize: 11.5,
+                            }}
                             onClick={() =>
                               setEditingRouteName(selectedRouteSummary.name)
                             }
@@ -888,7 +1043,11 @@ export function RoutesPage({ user }: Props) {
                           <button
                             type="button"
                             className="bo-btn bo-btn-sm bo-btn-danger"
-                            style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                            style={{
+                              height: 26,
+                              padding: "0 8px",
+                              fontSize: 11.5,
+                            }}
                             onClick={() => setConfirmDeleteRoute(true)}
                             title="ลบเส้นทางนี้"
                           >
@@ -990,30 +1149,93 @@ export function RoutesPage({ user }: Props) {
                       borderBottom: "1px solid #D6D3CE",
                     }}
                   >
-                    <div style={{ background: "#FFFFFF", padding: "12px 14px" }}>
-                      <div style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+                    <div
+                      style={{ background: "#FFFFFF", padding: "12px 14px" }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "#71717A",
+                          fontWeight: 600,
+                        }}
+                      >
                         เลขที่สัญญา / ประเภท
                       </div>
                       <div
-                        className="mono-num"
                         style={{
-                          fontSize: 14.5,
-                          fontWeight: 700,
-                          color: "#18181B",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
                           marginTop: 3,
                         }}
                       >
-                        {activeContractDetail.contract_number}
+                        <span
+                          className="mono-num"
+                          style={{
+                            fontSize: 15,
+                            fontWeight: 700,
+                            color: "#18181B",
+                          }}
+                        >
+                          {activeContractDetail.contract_number}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyContractNumber(
+                              activeContractDetail.contract_number,
+                            )
+                          }
+                          title="คัดลอกเลขที่สัญญา"
+                          style={{
+                            border: "1px solid #D6D3CE",
+                            background: copiedContractNo
+                              ? "#ECFDF5"
+                              : "#FAF9F6",
+                            color: copiedContractNo ? "#065F46" : "#52525B",
+                            borderRadius: 2,
+                            padding: "2px 5px",
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {copiedContractNo ? (
+                            <>
+                              <Check size={11} />
+                              <span>คัดลอกแล้ว</span>
+                            </>
+                          ) : (
+                            <Copy size={11} />
+                          )}
+                        </button>
                       </div>
-                      <div style={{ fontSize: 11.5, color: "#52525B", marginTop: 2 }}>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: "#52525B",
+                          marginTop: 2,
+                        }}
+                      >
                         {activeContractDetail.contract_type === "WITH_CONTRACT"
                           ? "มีสัญญา (WITH_CONTRACT)"
                           : "ไม่มีสัญญา (WITHOUT_CONTRACT)"}
                       </div>
                     </div>
 
-                    <div style={{ background: "#FFFFFF", padding: "12px 14px" }}>
-                      <div style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+                    <div
+                      style={{ background: "#FFFFFF", padding: "12px 14px" }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "#52525B",
+                          fontWeight: 600,
+                        }}
+                      >
                         คู่ค้า (ผู้รับจ้าง) / ผู้ว่าจ้าง
                       </div>
                       <div
@@ -1026,19 +1248,33 @@ export function RoutesPage({ user }: Props) {
                       >
                         {activeContractDetail.vendor_name}
                       </div>
-                      <div style={{ fontSize: 11.5, color: "#52525B", marginTop: 2 }}>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: "#52525B",
+                          marginTop: 2,
+                        }}
+                      >
                         ผู้ว่าจ้าง: {activeContractDetail.employer_name}
                       </div>
                     </div>
 
-                    <div style={{ background: "#FFFFFF", padding: "12px 14px" }}>
-                      <div style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+                    <div
+                      style={{ background: "#FFFFFF", padding: "12px 14px" }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "#71717A",
+                          fontWeight: 600,
+                        }}
+                      >
                         ระยะเวลาสัญญา
                       </div>
                       <div
                         className="mono-num"
                         style={{
-                          fontSize: 14,
+                          fontSize: 14.5,
                           fontWeight: 700,
                           color: "#18181B",
                           marginTop: 3,
@@ -1050,15 +1286,68 @@ export function RoutesPage({ user }: Props) {
                       </div>
                       <div
                         className="mono-num"
-                        style={{ fontSize: 11.5, color: "#52525B", marginTop: 2 }}
+                        style={{
+                          fontSize: 11.5,
+                          color: "#52525B",
+                          marginTop: 2,
+                        }}
                       >
                         {formatDateThaiShort(activeContractDetail.start_date)} –{" "}
                         {formatDateThaiShort(activeContractDetail.end_date)}
                       </div>
+                      {(() => {
+                        const startMs = Date.parse(
+                          `${activeContractDetail.start_date}T00:00:00Z`,
+                        );
+                        const endMs = Date.parse(
+                          `${activeContractDetail.end_date}T00:00:00Z`,
+                        );
+                        const nowMs = Date.now();
+                        if (
+                          !Number.isFinite(startMs) ||
+                          !Number.isFinite(endMs) ||
+                          endMs <= startMs
+                        ) {
+                          return null;
+                        }
+                        const pct = Math.max(
+                          0,
+                          Math.min(
+                            100,
+                            ((nowMs - startMs) / (endMs - startMs)) * 100,
+                          ),
+                        );
+                        const days = selectedRouteSummary.days_remaining;
+                        const fill =
+                          days !== null && days < 0
+                            ? "#C8102E"
+                            : days !== null && days <= 90
+                              ? "#D97706"
+                              : "#065F46";
+                        return (
+                          <div
+                            className="bo-progress-track"
+                            title={`ใช้ระยะเวลาไปแล้ว ${Math.round(pct)}%`}
+                          >
+                            <div
+                              className="bo-progress-fill"
+                              style={{ width: `${pct}%`, background: fill }}
+                            />
+                          </div>
+                        );
+                      })()}
                     </div>
 
-                    <div style={{ background: "#FFFFFF", padding: "12px 14px" }}>
-                      <div style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+                    <div
+                      style={{ background: "#FFFFFF", padding: "12px 14px" }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "#52525B",
+                          fontWeight: 600,
+                        }}
+                      >
                         ค่าจ้าง/เดือน & รวมตลอดสัญญา
                       </div>
                       <div
@@ -1081,12 +1370,21 @@ export function RoutesPage({ user }: Props) {
                           marginTop: 2,
                         }}
                       >
-                        รวม ฿{formatMoney(activeContractDetail.total_contract_fee)}
+                        รวม ฿
+                        {formatMoney(activeContractDetail.total_contract_fee)}
                       </div>
                     </div>
 
-                    <div style={{ background: "#FFFFFF", padding: "12px 14px" }}>
-                      <div style={{ fontSize: 11, color: "#52525B", fontWeight: 600 }}>
+                    <div
+                      style={{ background: "#FFFFFF", padding: "12px 14px" }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "#52525B",
+                          fontWeight: 600,
+                        }}
+                      >
                         ยานพาหนะ & ระยะทาง
                       </div>
                       <div
@@ -1104,7 +1402,11 @@ export function RoutesPage({ user }: Props) {
                       </div>
                       <div
                         className="mono-num"
-                        style={{ fontSize: 11.5, color: "#52525B", marginTop: 2 }}
+                        style={{
+                          fontSize: 11.5,
+                          color: "#52525B",
+                          marginTop: 2,
+                        }}
                       >
                         {formatNumber(activeContractDetail.monthly_distance_km)}{" "}
                         กม./เดือน (×30)
@@ -1152,12 +1454,38 @@ export function RoutesPage({ user }: Props) {
                             fontSize: 12,
                           }}
                         >
-                          <strong className="mono-num" style={{ color: "#18181B" }}>
+                          <strong
+                            className="mono-num"
+                            style={{ color: "#18181B" }}
+                          >
                             {v.license_plate}
                           </strong>
                           {v.vehicle_type && (
                             <span style={{ color: "#52525B", fontSize: 11.5 }}>
                               ({v.vehicle_type})
+                            </span>
+                          )}
+                          {(v.cargo_volume_m3 != null ||
+                            v.fuel_consumption_km_per_l != null) && (
+                            <span
+                              className="mono-num"
+                              style={{
+                                color: "#71717A",
+                                fontSize: 11,
+                                borderLeft: "1px solid #D6D3CE",
+                                paddingLeft: 6,
+                              }}
+                            >
+                              {v.cargo_volume_m3 != null
+                                ? `${Number(v.cargo_volume_m3).toFixed(2)} ลบ.ม.`
+                                : ""}
+                              {v.cargo_volume_m3 != null &&
+                              v.fuel_consumption_km_per_l != null
+                                ? " · "
+                                : ""}
+                              {v.fuel_consumption_km_per_l != null
+                                ? `${Number(v.fuel_consumption_km_per_l)} กม./ลิตร`
+                                : ""}
                             </span>
                           )}
                         </span>
@@ -1166,7 +1494,7 @@ export function RoutesPage({ user }: Props) {
                   )}
 
                   {/* Active Schedule Ledger (Side-by-side Outbound / Inbound) */}
-                  {activeContractDetail.stops.length > 0 && (
+                  {activeContractDetail.stops.length > 0 ? (
                     <div style={{ padding: "12px 18px 16px" }}>
                       <div
                         style={{
@@ -1189,9 +1517,38 @@ export function RoutesPage({ user }: Props) {
                           }}
                         >
                           <Clock size={14} color="#C8102E" />
-                          <span>ตารางจุดจอดและเวลาเข้า–ออก</span>
+                          <span>
+                            ตารางจุดจอดและเวลาเข้า–ออก
+                            {(() => {
+                              const count = new Set(
+                                activeContractDetail.stops.map(
+                                  (s) => s.schedule_no ?? 1,
+                                ),
+                              ).size;
+                              return count > 1 ? ` (${count} ตาราง)` : "";
+                            })()}
+                          </span>
                         </span>
-                        <div style={{ display: "flex", gap: 4 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            gap: 4,
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="bo-btn bo-btn-sm"
+                            onClick={() =>
+                              printContractTimetable(activeContractDetail)
+                            }
+                            title="พิมพ์ใบตารางเวลาเดินรถขนาด A4"
+                            style={{ marginRight: 4 }}
+                          >
+                            <Printer size={13} />
+                            <span>พิมพ์ใบตาราง A4</span>
+                          </button>
                           {(
                             [
                               { key: "BOTH", label: "เทียบ ไป–กลับ" },
@@ -1217,6 +1574,43 @@ export function RoutesPage({ user }: Props) {
                         stops={activeContractDetail.stops}
                         view={scheduleView}
                       />
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: "12px 18px",
+                        background: "#FAF9F6",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 10,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontSize: 12.5,
+                          color: "#71717A",
+                        }}
+                      >
+                        <Clock size={14} color="#A1A1AA" />
+                        <span>
+                          ยังไม่ได้เพิ่มตารางจุดจอดและเวลาเข้า–ออกสำหรับสัญญานี้
+                        </span>
+                      </span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="bo-btn bo-btn-sm"
+                          onClick={() => setContractModalMode("edit")}
+                        >
+                          <Plus size={13} />
+                          <span>เพิ่มตารางเวลาเข้า–ออก</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </>
@@ -1246,12 +1640,15 @@ export function RoutesPage({ user }: Props) {
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <History size={15} color="#C8102E" />
-                  <span style={{ fontSize: 14, fontWeight: 700, color: "#18181B" }}>
-                    ประวัติสัญญาประจำเส้นทาง (Contract Career History)
+                  <span
+                    style={{ fontSize: 14, fontWeight: 700, color: "#18181B" }}
+                  >
+                    ประวัติสัญญาประจำเส้นทาง
                   </span>
                 </div>
                 <span style={{ fontSize: 12, color: "#52525B" }}>
-                  คลิกที่แถวสัญญาเพื่อเปิดดูรายละเอียดทะเบียนรถและจุดจอด (Read-only)
+                  คลิกที่แถวสัญญาเพื่อเปิดดูรายละเอียดทะเบียนรถและจุดจอด
+                  (Read-only)
                 </span>
               </div>
 
@@ -1273,7 +1670,9 @@ export function RoutesPage({ user }: Props) {
                         color: "#52525B",
                       }}
                     >
-                      <th style={{ padding: "9px 12px" }}>ช่วงเวลา (start–end)</th>
+                      <th style={{ padding: "9px 12px" }}>
+                        ช่วงเวลา (start–end)
+                      </th>
                       <th style={{ padding: "9px 12px" }}>เลขที่สัญญา</th>
                       <th style={{ padding: "9px 12px" }}>คู่ค้า</th>
                       <th style={{ padding: "9px 12px" }}>ระยะเวลา</th>
@@ -1392,8 +1791,8 @@ export function RoutesPage({ user }: Props) {
                                     c.status === "ACTIVE"
                                       ? "badge-active"
                                       : c.status === "DRAFT"
-                                      ? "badge-draft"
-                                      : "badge-replaced"
+                                        ? "badge-draft"
+                                        : "badge-replaced"
                                   }`}
                                 >
                                   {c.status}
@@ -1425,15 +1824,34 @@ export function RoutesPage({ user }: Props) {
                                   }}
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  <button
-                                    type="button"
-                                    className="bo-btn bo-btn-sm bo-btn-danger"
-                                    style={{ padding: "0 8px" }}
-                                    title="ลบสัญญานี้"
-                                    onClick={() => setConfirmDeleteContract(c)}
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
+                                  {c.status === "REPLACED" ||
+                                  c.status === "EXPIRED" ? (
+                                    <span
+                                      title="สัญญาประวัติถูกล็อกเป็นแบบอ่านอย่างเดียว (Read-only)"
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 4,
+                                        fontSize: 11,
+                                        color: "#71717A",
+                                      }}
+                                    >
+                                      <Lock size={12} />
+                                      <span>ล็อก</span>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="bo-btn bo-btn-sm bo-btn-danger"
+                                      style={{ padding: "0 8px" }}
+                                      title="ลบสัญญานี้"
+                                      onClick={() =>
+                                        setConfirmDeleteContract(c)
+                                      }
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
                                 </td>
                               )}
                             </tr>
@@ -1499,9 +1917,17 @@ export function RoutesPage({ user }: Props) {
           postOffices={postOffices}
           initialContract={activeContractDetail}
           onClose={() => setContractModalMode(null)}
-          onSaved={async () => {
+          onSaved={async (saved) => {
+            const wasReplace = contractModalMode === "replace";
             setContractModalMode(null);
             await refreshSelectedRoute();
+            swal.toast({
+              icon: "success",
+              title: wasReplace
+                ? "บันทึกและใช้งานสัญญาใหม่เรียบร้อย"
+                : "อัปเดตข้อมูลสัญญาเรียบร้อย",
+              text: `เลขที่สัญญา ${saved.contract_number}`,
+            });
           }}
         />
       )}
@@ -1575,7 +2001,9 @@ export function RoutesPage({ user }: Props) {
                 สัญญา) อย่างถาวร
               </div>
             )}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <div
+              style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}
+            >
               <button
                 type="button"
                 className="bo-btn"
@@ -1652,11 +2080,14 @@ export function RoutesPage({ user }: Props) {
                 borderRadius: 2,
               }}
             >
-              ข้อมูลทะเบียนรถ ตารางจุดจอด และไฟล์ PDF ของสัญญานี้จะถูกลบอย่างถาวร
+              ข้อมูลทะเบียนรถ ตารางจุดจอด และไฟล์ PDF
+              ของสัญญานี้จะถูกลบอย่างถาวร
               {confirmDeleteContract.status === "ACTIVE" &&
                 " (เส้นทางนี้จะไม่มีสัญญาที่ใช้งานอยู่จนกว่าจะเพิ่มหรือต่อสัญญาใหม่)"}
             </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <div
+              style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}
+            >
               <button
                 type="button"
                 className="bo-btn"

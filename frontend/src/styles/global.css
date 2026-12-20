@@ -119,6 +119,14 @@ body,
 .bo-input:focus,
 .bo-select:focus {
   border-color: var(--bo-accent);
+  box-shadow: 0 0 0 2px rgba(200, 16, 46, 0.12);
+}
+
+.bo-btn:focus-visible,
+.bo-seg-btn:focus-visible,
+.diorama-btn:focus-visible {
+  outline: 2px solid var(--bo-accent);
+  outline-offset: 2px;
 }
 
 .bo-input[readonly],
@@ -189,14 +197,14 @@ body,
 .bo-route-item {
   width: 100%;
   text-align: left;
-  padding: 10px 14px;
+  padding: 11px 14px;
   border: none;
-  border-bottom: 1px solid #e4e4e7;
+  border-bottom: 1px solid #e7e5e0;
   border-left: 3px solid transparent;
   background: #ffffff;
   cursor: pointer;
   display: block;
-  transition: background-color 0.1s ease;
+  transition: background-color 0.1s ease, border-color 0.1s ease;
 }
 
 .bo-route-item:hover {
@@ -205,26 +213,27 @@ body,
 
 .bo-route-item.is-active {
   border-left-color: var(--bo-accent);
-  background: #f7f6f2;
+  background: #f5f3ee;
 }
 
 .bo-ledger-row {
-  border-bottom: 1px solid #e4e4e7;
+  border-bottom: 1px solid #e7e5e0;
   background: #ffffff;
   cursor: pointer;
+  user-select: none;
   transition: background-color 0.1s ease;
 }
 
 .bo-ledger-row:hover {
-  background: #faf9f6;
+  background: #f7f5f0;
 }
 
 .bo-ledger-row.is-active-contract {
-  background: #fcfcfb;
+  background: #fcfbf9;
 }
 
 .bo-ledger-row.is-active-contract:hover {
-  background: #f7f6f2;
+  background: #f5f3ee;
 }
 
 .bo-seg-btn {
@@ -330,5 +339,453 @@ body,
   border-radius: 999px;
   transform: rotate(-2deg);
   letter-spacing: 0.04em;
+}
+
+/* Sidebar Navigation Link Hover & Collapsible Rail */
+.bo-sidebar {
+  width: 240px;
+  height: 100%;
+  flex-shrink: 0;
+  background: #18181b;
+  color: #f4f4f5;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-right: 1px solid #27272a;
+  transition: width 0.16s ease;
+  overflow: hidden;
+}
+
+.bo-sidebar.is-collapsed {
+  width: 64px;
+}
+
+.bo-nav-section {
+  padding: 10px 14px 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #71717a;
+  white-space: nowrap;
+}
+
+.bo-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #a1a1aa;
+  border-left: 3px solid transparent;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.bo-sidebar.is-collapsed .bo-nav-link {
+  justify-content: center;
+  padding: 10px 0;
+}
+
+.bo-nav-link:hover {
+  background: #27272a;
+  color: #ffffff;
+}
+
+.bo-nav-link.is-active {
+  background: #27272a;
+  color: #ffffff;
+  font-weight: 600;
+  border-left-color: var(--bo-accent);
+}
+
+/* Swiss Grid Keycap & Utility Primitives */
+.bo-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: #27272a;
+  background: #ffffff;
+  border: 1px solid #c7c3bc;
+  border-bottom-width: 2px;
+  border-radius: 2px;
+  line-height: 1;
+}
+
+.bo-kpi-btn {
+  width: 100%;
+  text-align: left;
+  background: #ffffff;
+  border: none;
+  padding: 10px 14px;
+  cursor: pointer;
+  display: block;
+  font-family: inherit;
+  transition: background-color 0.12s ease;
+  position: relative;
+}
+
+.bo-kpi-btn:hover {
+  background: #faf9f6;
+}
+
+.bo-kpi-btn.is-active {
+  background: #fdf8f8;
+  box-shadow: inset 0 -2px 0 var(--bo-accent);
+}
+
+.bo-progress-track {
+  width: 100%;
+  height: 4px;
+  background: #e7e5e0;
+  border-radius: 1px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.bo-progress-fill {
+  height: 100%;
+  transition: width 0.2s ease;
+}
+
+.bo-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: #ffffff;
+  color: #52525b;
+  border: 1px solid var(--bo-border);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+}
+
+.bo-icon-btn:hover:not(:disabled) {
+  background: #f4f4f5;
+  color: #18181b;
+  border-color: var(--bo-border-strong);
+}
+
+.bo-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bo-icon-btn.is-danger:hover:not(:disabled) {
+  background: #fef2f2;
+  color: #991b1b;
+  border-color: #ef4444;
+}
+
+/* Crisp Hairline Scrollbars for Backoffice Lists & Tables */
+.bo-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.bo-scroll::-webkit-scrollbar-track {
+  background: #f4f2ec;
+}
+
+.bo-scroll::-webkit-scrollbar-thumb {
+  background: #c7c3bc;
+  border-radius: 1px;
+}
+
+.bo-scroll::-webkit-scrollbar-thumb:hover {
+  background: #9f9a91;
+}
+
+@keyframes bo-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.bo-skeleton {
+  background: #eceae4;
+  border-radius: 2px;
+  animation: bo-pulse 1.4s ease-in-out infinite;
+}
+
+/* Grouped Tactile Diorama Map Toolbar */
+.diorama-btn-group {
+  display: inline-flex;
+  align-items: stretch;
+  background: var(--land-panel);
+  border: 2px solid var(--land-navy);
+  box-shadow: 3px 3px 0px var(--land-navy);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.diorama-btn-group button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 10px;
+  background: transparent;
+  color: var(--land-navy);
+  border: none;
+  border-right: 1.5px solid var(--land-navy);
+  font-family: var(--font-thai);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.diorama-btn-group button:last-child {
+  border-right: none;
+}
+
+.diorama-btn-group button:hover {
+  background: #f4efe6;
+}
+
+.diorama-btn-group button:active {
+  background: #e7e0d3;
+}
+
+/* Responsive Split Layouts */
+.bo-login-split {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+  background: #ffffff;
+}
+
+.bo-login-form-col {
+  flex: 0 0 40%;
+  min-width: 340px;
+  max-width: 520px;
+  background: #ffffff;
+  border-right: 1px solid var(--bo-border);
+  padding: 40px 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.bo-login-blueprint-col {
+  flex: 1;
+  background: #18181b;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 36px;
+  color: #e4e4e7;
+}
+
+.bo-po-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 100%;
+  overflow: hidden;
+}
+
+@media (max-width: 860px) {
+  .bo-login-split {
+    flex-direction: column;
+  }
+  .bo-login-form-col {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    border-right: none;
+    padding: 28px 24px;
+  }
+  .bo-login-blueprint-col {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .bo-po-split {
+    grid-template-columns: 1fr;
+    height: auto;
+    overflow: visible;
+  }
+}
+
+/* Landing Page Responsive Toolbar & Active Group States */
+.diorama-btn-group button.is-active {
+  background: var(--land-navy);
+  color: #ffffff;
+}
+
+.diorama-btn-group button.is-active:hover {
+  background: #273959;
+}
+
+.land-top-left {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  width: min(370px, calc(100vw - 28px));
+  z-index: 22;
+}
+
+.land-top-right {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100vw - 404px);
+}
+
+.land-btn-label-md,
+.land-btn-label-lg {
+  white-space: nowrap;
+}
+
+@media (max-width: 1320px) {
+  .land-btn-label-lg {
+    display: none;
+  }
+}
+
+@media (max-width: 1020px) {
+  .land-top-left {
+    width: min(330px, calc(100vw - 28px));
+  }
+  .land-top-right {
+    max-width: calc(100vw - 360px);
+  }
+  .land-btn-label-md {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .land-top-left {
+    width: calc(100vw - 24px);
+    left: 12px;
+    top: 12px;
+  }
+  .land-top-right {
+    top: 64px;
+    right: 12px;
+    left: 12px;
+    max-width: none;
+    justify-content: flex-start;
+  }
+}
+
+@keyframes land-live-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.land-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #059669;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: land-live-blink 2s ease-in-out infinite;
+}
+
+/* Invisible DOM Honeypot Trap for automated link-crawling scrapers */
+.sr-honeypot {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Subtle non-interactive Forensic Watermark Overlay for Backoffice */
+.bo-watermark-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: 45;
+  background-repeat: repeat;
+}
+
+/* Anti-scraping read-only surface protection (preserves inputs & explicit selectable zones) */
+.bo-protected-surface {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bo-protected-surface input,
+.bo-protected-surface textarea,
+.bo-protected-surface select,
+.bo-protected-surface [contenteditable="true"],
+.bo-protected-surface .allow-select {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+@media print {
+  .bo-protected-surface {
+    display: none !important;
+  }
+  body::after {
+    content: "เอกสารและข้อมูลภายในระบบควบคุมสัญญาขนส่งไปรษณีย์ไทย — กรุณาใช้ปุ่มพิมพ์ตารางเดินรถ A4 จากภายในระบบเท่านั้น";
+    display: block;
+    padding: 32px;
+    font-family: "IBM Plex Sans Thai", sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    color: #18181b;
+  }
+}
+
+/* Institutional SweetAlert animations (crisp, non-bouncy per backoffice_design.md) */
+@keyframes boSwalIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes boSwalProgress {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
+.bo-swal-in {
+  animation: boSwalIn 120ms ease-out forwards;
+}
+
+.bo-swal-progress {
+  animation-name: boSwalProgress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }
 

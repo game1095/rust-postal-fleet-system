@@ -1,7 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from "maplibre-gl";
-import { ChevronLeft, ChevronRight, Edit3, MapPin, Plus, Search, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Crosshair,
+  Edit3,
+  MapPin,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { api } from "../api";
+import { swal } from "../utils/swal";
 import { addProvinceLabelMarkers, createDioramaMapStyle } from "../map/dioramaStyle";
 import type { AuthUser, PostOffice } from "../types";
 import { parseGoogleMapsCoords } from "../utils/contractCalc";
@@ -21,6 +37,7 @@ export function PostOfficesPage({ user }: Props) {
   const [loading, setLoading] = useState(true);
 
   // Form state
+  const [formOpen, setFormOpen] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [officeCode, setOfficeCode] = useState("");
   const [name, setName] = useState("");
@@ -28,6 +45,8 @@ export function PostOfficesPage({ user }: Props) {
   const [longitude, setLongitude] = useState("100.2659");
   const [gmapsPaste, setGmapsPaste] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteOffice, setConfirmDeleteOffice] = useState<PostOffice | null>(null);
+  const [deletingOffice, setDeletingOffice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -119,10 +138,31 @@ export function PostOfficesPage({ user }: Props) {
       addProvinceLabelMarkers(map);
 
       map.on("click", (e) => {
+        const hit = map.queryRenderedFeatures(e.point, {
+          layers: ["po-circles"],
+        });
+        if (hit.length > 0) {
+          const props = hit[0].properties as {
+            office_code?: string;
+            name?: string;
+          };
+          const coords =
+            hit[0].geometry.type === "Point"
+              ? (hit[0].geometry.coordinates as [number, number])
+              : null;
+          if (coords) {
+            map.flyTo({ center: coords, zoom: Math.max(map.getZoom(), 10.5), duration: 500 });
+          }
+          if (props?.office_code || props?.name) {
+            setNotice(`ที่ทำการ: ${props.office_code ?? ""} ${props.name ?? ""}`.trim());
+          }
+          return;
+        }
         const lat = Number(e.lngLat.lat.toFixed(6));
         const lng = Number(e.lngLat.lng.toFixed(6));
         setLatitude(String(lat));
         setLongitude(String(lng));
+        setFormOpen(true);
         setNotice(`ปักหมุดพิกัดจากแผนที่แล้ว: ${lat}, ${lng}`);
       });
 
@@ -256,41 +296,69 @@ export function PostOfficesPage({ user }: Props) {
       if (editingId) {
         await api.updatePostOffice(editingId, payload);
         setNotice("อัปเดตข้อมูลที่ทำการไปรษณีย์เรียบร้อย");
+        swal.toast({
+          icon: "success",
+          title: "อัปเดตที่ทำการไปรษณีย์เรียบร้อย",
+          text: `${payload.office_code} ${payload.name}`,
+        });
       } else {
         await api.createPostOffice(payload);
         setNotice("เพิ่มที่ทำการไปรษณีย์ใหม่เรียบร้อย");
+        swal.toast({
+          icon: "success",
+          title: "เพิ่มที่ทำการไปรษณีย์ใหม่เรียบร้อย",
+          text: `${payload.office_code} ${payload.name}`,
+        });
       }
       resetForm();
       await fetchOffices(search);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "บันทึกข้อมูลไม่สำเร็จ");
+      const msg = err instanceof Error ? err.message : "บันทึกข้อมูลไม่สำเร็จ";
+      setError(msg);
+      void swal.error("บันทึกข้อมูลที่ทำการไม่สำเร็จ", msg);
     } finally {
       setSaving(false);
     }
   };
 
+  useEffect(() => {
+    if (!confirmDeleteOffice) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !deletingOffice) {
+        setConfirmDeleteOffice(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmDeleteOffice, deletingOffice]);
+
   const handleDelete = async (po: PostOffice) => {
+    setDeletingOffice(true);
     setError(null);
     setNotice(null);
     try {
       await api.deletePostOffice(po.id);
       if (editingId === po.id) resetForm();
+      setConfirmDeleteOffice(null);
       setNotice(`ลบที่ทำการ ${po.office_code} ${po.name} แล้ว`);
+      swal.toast({
+        icon: "success",
+        title: "ลบที่ทำการไปรษณีย์เรียบร้อย",
+        text: `${po.office_code} ${po.name}`,
+      });
       await fetchOffices(search);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ลบข้อมูลไม่สำเร็จ");
+      const msg = err instanceof Error ? err.message : "ลบข้อมูลไม่สำเร็จ";
+      setError(msg);
+      setConfirmDeleteOffice(null);
+      void swal.error("ลบที่ทำการไม่สำเร็จ", msg);
+    } finally {
+      setDeletingOffice(false);
     }
   };
 
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "1fr 1fr",
-        height: "100vh",
-        overflow: "hidden",
-      }}
-    >
+    <div className="bo-po-split">
       {/* Left 50%: Form + Table */}
       <div
         style={{
@@ -304,18 +372,47 @@ export function PostOfficesPage({ user }: Props) {
       >
         <div
           style={{
-            padding: "16px 20px",
+            padding: "14px 20px",
             background: "#FFFFFF",
             borderBottom: "1px solid #D6D3CE",
+            borderTop: "3px solid #C8102E",
             flexShrink: 0,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
           }}
         >
-          <h1 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 700 }}>
-            จัดการที่ทำการไปรษณีย์ (Post Offices)
-          </h1>
-          <div style={{ fontSize: 12.5, color: "#52525B" }}>
-            กรอกพิกัดหรือคลิกบนแผนที่ 2D ด้านขวาเพื่อเติมค่า Latitude / Longitude อัตโนมัติ
+          <div>
+            <div
+              className="mono-num"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: "#C8102E",
+                letterSpacing: "0.06em",
+              }}
+            >
+              POST OFFICE DIRECTORY
+            </div>
+            <h1 style={{ margin: "2px 0 2px", fontSize: 18, fontWeight: 700, color: "#18181B" }}>
+              จัดการที่ทำการไปรษณีย์
+            </h1>
+            <div style={{ fontSize: 12, color: "#52525B" }}>
+              กรอกพิกัดหรือคลิกบนแผนที่ 2D ด้านขวาเพื่อเติมค่า Latitude / Longitude อัตโนมัติ
+            </div>
           </div>
+          {canEdit && (
+            <button
+              type="button"
+              className="bo-btn bo-btn-sm"
+              onClick={() => setFormOpen((v) => !v)}
+              title={formOpen ? "ย่อฟอร์มเพื่อดูตารางเต็มพื้นที่" : "เปิดฟอร์มเพิ่ม/แก้ไขที่ทำการ"}
+            >
+              {formOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              <span>{formOpen ? "ซ่อนฟอร์ม" : editingId ? "เปิดฟอร์มแก้ไข" : "เปิดฟอร์มเพิ่ม"}</span>
+            </button>
+          )}
         </div>
 
         <div
@@ -361,13 +458,14 @@ export function PostOfficesPage({ user }: Props) {
           )}
 
           {/* Create / Edit Form */}
-          {canEdit && (
+          {canEdit && formOpen && (
             <form
               onSubmit={handleSubmit}
               style={{
                 background: "#FFFFFF",
-                border: "1px solid #D6D3CE",
-                borderRadius: 3,
+                border: editingId ? "1px solid #C8102E" : "1px solid #D6D3CE",
+                borderLeft: editingId ? "3px solid #C8102E" : "1px solid #D6D3CE",
+                borderRadius: 2,
                 padding: 14,
                 display: "flex",
                 flexDirection: "column",
@@ -548,13 +646,40 @@ export function PostOfficesPage({ user }: Props) {
                 flexShrink: 0,
               }}
             >
-              <Search size={14} color="#71717A" />
-              <input
-                className="bo-input"
-                placeholder="ค้นหาด้วย office_code หรือชื่อที่ทำการ..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              <div style={{ position: "relative", flex: 1 }}>
+                <Search
+                  size={14}
+                  color="#71717A"
+                  style={{ position: "absolute", left: 10, top: 11 }}
+                />
+                <input
+                  className="bo-input"
+                  style={{ paddingLeft: 30, paddingRight: search ? 28 : 10 }}
+                  placeholder="ค้นหาด้วย office_code หรือชื่อที่ทำการ..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    style={{
+                      position: "absolute",
+                      right: 6,
+                      top: 7,
+                      border: "none",
+                      background: "transparent",
+                      cursor: "pointer",
+                      color: "#71717A",
+                      padding: 3,
+                      display: "inline-flex",
+                    }}
+                    title="ล้างคำค้นหา"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
               <span
                 className="mono-num"
                 style={{
@@ -568,7 +693,10 @@ export function PostOfficesPage({ user }: Props) {
               </span>
             </div>
 
-            <div style={{ flex: 1, minHeight: 0, overflowX: "auto", overflowY: "auto" }}>
+            <div
+              className="bo-scroll"
+              style={{ flex: 1, minHeight: 0, overflowX: "auto", overflowY: "auto" }}
+            >
               <table
                 style={{
                   width: "100%",
@@ -595,11 +723,22 @@ export function PostOfficesPage({ user }: Props) {
                 </thead>
                 <tbody>
                   {loading ? (
-                    <tr>
-                      <td colSpan={4} style={{ padding: 20, textAlign: "center" }}>
-                        กำลังโหลด...
-                      </td>
-                    </tr>
+                    Array.from({ length: 6 }).map((_, idx) => (
+                      <tr key={`po-skel-${idx}`} style={{ borderBottom: "1px solid #E7E5E0" }}>
+                        <td style={{ padding: "10px" }}>
+                          <div className="bo-skeleton" style={{ height: 14, width: 48 }} />
+                        </td>
+                        <td style={{ padding: "10px" }}>
+                          <div className="bo-skeleton" style={{ height: 14, width: "75%" }} />
+                        </td>
+                        <td style={{ padding: "10px" }}>
+                          <div className="bo-skeleton" style={{ height: 14, width: 112 }} />
+                        </td>
+                        <td style={{ padding: "10px" }}>
+                          <div className="bo-skeleton" style={{ height: 22, width: 76, marginLeft: "auto" }} />
+                        </td>
+                      </tr>
+                    ))
                   ) : pagedOffices.length === 0 ? (
                     <tr>
                       <td
@@ -627,7 +766,14 @@ export function PostOfficesPage({ user }: Props) {
                       >
                         <td
                           className="mono-num"
-                          style={{ padding: "8px 10px", fontWeight: 700 }}
+                          style={{
+                            padding: "8px 10px",
+                            fontWeight: 700,
+                            borderLeft:
+                              editingId === po.id
+                                ? "3px solid #C8102E"
+                                : "3px solid transparent",
+                          }}
                         >
                           {po.office_code}
                         </td>
@@ -661,8 +807,7 @@ export function PostOfficesPage({ user }: Props) {
                           >
                             <button
                               type="button"
-                              className="bo-btn bo-btn-sm"
-                              style={{ padding: "0 7px" }}
+                              className="bo-icon-btn"
                               title="ดูตำแหน่งบนแผนที่"
                               onClick={() =>
                                 mapRef.current?.flyTo({
@@ -678,10 +823,10 @@ export function PostOfficesPage({ user }: Props) {
                               <>
                                 <button
                                   type="button"
-                                  className="bo-btn bo-btn-sm"
-                                  style={{ padding: "0 7px" }}
+                                  className="bo-icon-btn"
                                   title="แก้ไข"
                                   onClick={() => {
+                                    setFormOpen(true);
                                     setEditingId(po.id);
                                     setOfficeCode(po.office_code);
                                     setName(po.name);
@@ -698,14 +843,14 @@ export function PostOfficesPage({ user }: Props) {
                                 </button>
                                 <button
                                   type="button"
-                                  className="bo-btn bo-btn-sm"
-                                  style={{ padding: "0 7px" }}
+                                  className="bo-icon-btn is-danger"
+                                  disabled={inUse}
                                   title={
                                     inUse
-                                      ? "ลบไม่ได้เนื่องจากถูกอ้างอิงในสัญญา"
+                                      ? `ลบไม่ได้เนื่องจากถูกอ้างอิงในจุดจอด ${po.stop_ref_count} รายการ`
                                       : "ลบที่ทำการ"
                                   }
-                                  onClick={() => handleDelete(po)}
+                                  onClick={() => setConfirmDeleteOffice(po)}
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -796,13 +941,15 @@ export function PostOfficesPage({ user }: Props) {
       </div>
 
       {/* Right 50%: Clean 2D Map Picker */}
-      <div style={{ position: "relative", height: "100%", width: "100%" }}>
+      <div style={{ position: "relative", minHeight: 420, height: "100%", width: "100%" }}>
         <div ref={mapContainerRef} style={{ width: "100%", height: "100%" }} />
         <div
           style={{
             position: "absolute",
             top: 14,
             left: 14,
+            right: 68,
+            maxWidth: 440,
             background: "#FFFFFF",
             border: "1px solid #D6D3CE",
             padding: "8px 12px",
@@ -814,7 +961,171 @@ export function PostOfficesPage({ user }: Props) {
           <strong>แผนที่ปักหมุด 2D:</strong> คลิกจุดใดก็ได้บนแผนที่เพื่อเติมค่า{" "}
           <span className="mono-num">Lat / Lng</span> ลงในฟอร์มทันที
         </div>
+        <div
+          style={{
+            position: "absolute",
+            top: 14,
+            right: 14,
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+          }}
+        >
+          <button
+            type="button"
+            className="bo-btn bo-btn-sm"
+            style={{ width: 32, height: 32, padding: 0 }}
+            title="ซูมเข้า"
+            onClick={() => mapRef.current?.zoomIn({ duration: 300 })}
+          >
+            <ZoomIn size={14} />
+          </button>
+          <button
+            type="button"
+            className="bo-btn bo-btn-sm"
+            style={{ width: 32, height: 32, padding: 0 }}
+            title="ซูมออก"
+            onClick={() => mapRef.current?.zoomOut({ duration: 300 })}
+          >
+            <ZoomOut size={14} />
+          </button>
+          <button
+            type="button"
+            className="bo-btn bo-btn-sm"
+            style={{ width: 32, height: 32, padding: 0 }}
+            title="รีเซ็ตมุมมองทั้งภูมิภาค"
+            onClick={() =>
+              mapRef.current?.flyTo({
+                center: [99.95, 16.35],
+                zoom: 7.2,
+                duration: 500,
+              })
+            }
+          >
+            <RotateCcw size={13} />
+          </button>
+        </div>
+
+        {/* Bottom-left live draft pin coordinate readout */}
+        <div
+          style={{
+            position: "absolute",
+            bottom: 14,
+            left: 14,
+            background: "#18181B",
+            color: "#F4F4F5",
+            border: "1px solid #27272A",
+            borderLeft: "3px solid #F5B700",
+            borderRadius: 2,
+            padding: "6px 10px",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            fontSize: 11.5,
+          }}
+        >
+          <span className="mono-num" style={{ color: "#A1A1AA", fontSize: 10.5 }}>
+            DRAFT PIN
+          </span>
+          <span className="mono-num" style={{ fontWeight: 700, color: "#FFFFFF" }}>
+            {Number.isFinite(Number(latitude)) ? Number(latitude).toFixed(6) : "—"},{" "}
+            {Number.isFinite(Number(longitude)) ? Number(longitude).toFixed(6) : "—"}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const lat = Number(latitude);
+              const lng = Number(longitude);
+              if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                mapRef.current?.flyTo({ center: [lng, lat], zoom: 11, duration: 500 });
+              }
+            }}
+            style={{
+              background: "#27272A",
+              color: "#F4F4F5",
+              border: "1px solid #3F3F46",
+              borderRadius: 2,
+              padding: "2px 6px",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              fontSize: 11,
+              cursor: "pointer",
+              fontFamily: "var(--font-thai)",
+            }}
+            title="เลื่อนแผนที่ไปยังหมุดปัจจุบัน"
+          >
+            <Crosshair size={11} />
+            <span>ไปที่หมุด</span>
+          </button>
+        </div>
       </div>
+
+      {/* Confirm Delete Post Office Modal */}
+      {confirmDeleteOffice && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 65,
+            background: "rgba(24, 24, 27, 0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+          onClick={() => !deletingOffice && setConfirmDeleteOffice(null)}
+        >
+          <div
+            style={{
+              width: "min(420px, 100%)",
+              background: "#FFFFFF",
+              border: "1px solid #D6D3CE",
+              borderTop: "3px solid #C8102E",
+              borderRadius: 2,
+              padding: 20,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 700 }}>
+              ยืนยันการลบที่ทำการไปรษณีย์
+            </h3>
+            <p
+              style={{
+                margin: "0 0 16px",
+                fontSize: 13.5,
+                color: "#52525B",
+                lineHeight: 1.5,
+              }}
+            >
+              ต้องการลบที่ทำการ{" "}
+              <strong className="mono-num" style={{ color: "#18181B" }}>
+                {confirmDeleteOffice.office_code}
+              </strong>{" "}
+              ({confirmDeleteOffice.name}) ออกจากระบบใช่หรือไม่?
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                type="button"
+                className="bo-btn"
+                disabled={deletingOffice}
+                onClick={() => setConfirmDeleteOffice(null)}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                className="bo-btn bo-btn-primary"
+                disabled={deletingOffice}
+                onClick={() => handleDelete(confirmDeleteOffice)}
+              >
+                <Trash2 size={14} />
+                <span>{deletingOffice ? "กำลังลบ..." : "ยืนยันลบที่ทำการ"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { formatTimeShort } from "../utils/contractCalc";
+import { useEffect, useMemo, useState } from "react";
+import { formatTimeShort, groupStopsBySchedule } from "../utils/contractCalc";
 import type { ContractDetail } from "../types";
 
 export type ScheduleViewMode = "BOTH" | "OUTBOUND" | "INBOUND";
@@ -169,36 +170,136 @@ interface Props {
 }
 
 export function ScheduleStopsTable({ stops, view }: Props) {
-  const outbound = stops
-    .filter((s) => s.direction === "OUTBOUND")
-    .sort((a, b) => a.stop_order - b.stop_order);
-  const inbound = stops
-    .filter((s) => s.direction === "INBOUND")
-    .sort((a, b) => a.stop_order - b.stop_order);
+  const scheduleGroups = useMemo(() => groupStopsBySchedule(stops), [stops]);
+  const [selectedSchedule, setSelectedSchedule] = useState<number | "ALL">("ALL");
+
+  useEffect(() => {
+    setSelectedSchedule("ALL");
+  }, [stops]);
+
+  if (scheduleGroups.length === 0) {
+    return (
+      <div
+        style={{
+          padding: "14px 10px",
+          border: "1px solid #D6D3CE",
+          background: "#FFFFFF",
+          textAlign: "center",
+          fontSize: 12,
+          color: "#71717A",
+          borderRadius: 2,
+        }}
+      >
+        ไม่มีข้อมูลจุดจอด
+      </div>
+    );
+  }
+
+  const hasMultiple = scheduleGroups.length > 1;
+  const visibleGroups =
+    selectedSchedule === "ALL"
+      ? scheduleGroups
+      : scheduleGroups.filter((g) => g.schedule_no === selectedSchedule);
 
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns:
-          view === "BOTH" ? "repeat(auto-fit, minmax(310px, 1fr))" : "1fr",
-        gap: 12,
-      }}
-    >
-      {(view === "BOTH" || view === "OUTBOUND") && (
-        <DirectionTable
-          title="เที่ยวไป (OUTBOUND)"
-          dir="OUTBOUND"
-          list={outbound}
-        />
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {hasMultiple && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            flexWrap: "wrap",
+          }}
+        >
+          <button
+            type="button"
+            className={`bo-seg-btn ${selectedSchedule === "ALL" ? "is-active" : ""}`}
+            onClick={() => setSelectedSchedule("ALL")}
+          >
+            ทุกตาราง ({scheduleGroups.length})
+          </button>
+          {scheduleGroups.map((g) => (
+            <button
+              key={g.schedule_no}
+              type="button"
+              className={`bo-seg-btn ${
+                selectedSchedule === g.schedule_no ? "is-active" : ""
+              }`}
+              onClick={() => setSelectedSchedule(g.schedule_no)}
+            >
+              {g.schedule_name}{" "}
+              <span className="mono-num" style={{ opacity: 0.75 }}>
+                ({g.stops.length})
+              </span>
+            </button>
+          ))}
+        </div>
       )}
-      {(view === "BOTH" || view === "INBOUND") && (
-        <DirectionTable
-          title="เที่ยวกลับ (INBOUND)"
-          dir="INBOUND"
-          list={inbound}
-        />
-      )}
+
+      {visibleGroups.map((group) => {
+        const showHeader =
+          hasMultiple || group.schedule_name !== "ตารางที่ 1";
+        return (
+          <div
+            key={group.schedule_no}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            {showHeader && (
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "6px 10px",
+                  background: "#FAF9F6",
+                  border: "1px solid #D6D3CE",
+                  borderLeft: "3px solid #C8102E",
+                  borderRadius: 2,
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: "#18181B",
+                }}
+              >
+                <span>{group.schedule_name}</span>
+                <span className="mono-num" style={{ fontSize: 11, color: "#52525B" }}>
+                  ไป {group.outbound.length} · กลับ {group.inbound.length} จุด
+                </span>
+              </div>
+            )}
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns:
+                  view === "BOTH"
+                    ? "repeat(auto-fit, minmax(310px, 1fr))"
+                    : "1fr",
+                gap: 12,
+              }}
+            >
+              {(view === "BOTH" || view === "OUTBOUND") && (
+                <DirectionTable
+                  title="เที่ยวไป (OUTBOUND)"
+                  dir="OUTBOUND"
+                  list={group.outbound}
+                />
+              )}
+              {(view === "BOTH" || view === "INBOUND") && (
+                <DirectionTable
+                  title="เที่ยวกลับ (INBOUND)"
+                  dir="INBOUND"
+                  list={group.inbound}
+                />
+              )}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

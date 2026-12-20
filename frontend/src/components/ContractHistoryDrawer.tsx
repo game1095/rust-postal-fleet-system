@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FileText, Lock, X } from "lucide-react";
 import type { ContractDetail, StopDirection } from "../types";
 import {
@@ -6,6 +6,7 @@ import {
   formatMoney,
   formatNumber,
   formatTimeShort,
+  groupStopsBySchedule,
 } from "../utils/contractCalc";
 
 interface Props {
@@ -15,14 +16,43 @@ interface Props {
 
 export function ContractHistoryDrawer({ contract, onClose }: Props) {
   const [direction, setDirection] = useState<StopDirection>("OUTBOUND");
+  const [scheduleNo, setScheduleNo] = useState<number>(1);
+
+  const scheduleGroups = useMemo(
+    () => (contract ? groupStopsBySchedule(contract.stops) : []),
+    [contract]
+  );
+
+  useEffect(() => {
+    if (!contract) return;
+    const firstGroup = scheduleGroups[0];
+    setScheduleNo(firstGroup?.schedule_no ?? 1);
+    const hasOut = (firstGroup?.outbound.length ?? 0) > 0;
+    const hasIn = (firstGroup?.inbound.length ?? 0) > 0;
+    setDirection(hasOut || !hasIn ? "OUTBOUND" : "INBOUND");
+  }, [contract, scheduleGroups]);
+
+  useEffect(() => {
+    if (!contract) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [contract, onClose]);
 
   if (!contract) return null;
 
   const isLocked =
     contract.status === "REPLACED" || contract.status === "EXPIRED";
-  const stops = contract.stops
-    .filter((s) => s.direction === direction)
-    .sort((a, b) => a.stop_order - b.stop_order);
+  const activeGroup =
+    scheduleGroups.find((g) => g.schedule_no === scheduleNo) ??
+    scheduleGroups[0];
+  const stops = activeGroup
+    ? direction === "OUTBOUND"
+      ? activeGroup.outbound
+      : activeGroup.inbound
+    : [];
 
   return (
     <div
@@ -180,16 +210,24 @@ export function ContractHistoryDrawer({ contract, onClose }: Props) {
                 </tr>
               </thead>
               <tbody>
-                {contract.vehicles.map((v, idx) => (
-                  <tr key={v.id ?? idx} style={{ borderBottom: "1px solid #E4E4E7" }}>
-                    <td className="mono-num" style={{ padding: "6px 10px", fontWeight: 600 }}>
-                      {v.license_plate}
-                    </td>
-                    <td style={{ padding: "6px 10px", color: "#52525B" }}>
-                      {v.vehicle_type || "-"}
+                {contract.vehicles.length === 0 ? (
+                  <tr>
+                    <td colSpan={2} style={{ padding: "12px 10px", textAlign: "center", color: "#71717A" }}>
+                      ไม่มีข้อมูลทะเบียนรถในสัญญา
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  contract.vehicles.map((v, idx) => (
+                    <tr key={v.id ?? idx} style={{ borderBottom: "1px solid #E4E4E7" }}>
+                      <td className="mono-num" style={{ padding: "6px 10px", fontWeight: 600 }}>
+                        {v.license_plate}
+                      </td>
+                      <td style={{ padding: "6px 10px", color: "#52525B" }}>
+                        {v.vehicle_type || "-"}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -202,9 +240,16 @@ export function ContractHistoryDrawer({ contract, onClose }: Props) {
                 justifyContent: "space-between",
                 alignItems: "center",
                 marginBottom: 8,
+                gap: 8,
+                flexWrap: "wrap",
               }}
             >
-              <span style={{ fontSize: 13, fontWeight: 700 }}>จุดจอดและเวลาเข้า-ออก</span>
+              <span style={{ fontSize: 13, fontWeight: 700 }}>
+                จุดจอดและเวลาเข้า-ออก
+                {scheduleGroups.length > 1
+                  ? ` (${scheduleGroups.length} ตาราง)`
+                  : ""}
+              </span>
               <div style={{ display: "flex", gap: 4 }}>
                 <button
                   type="button"
@@ -227,6 +272,32 @@ export function ContractHistoryDrawer({ contract, onClose }: Props) {
               </div>
             </div>
 
+            {scheduleGroups.length > 1 && (
+              <div
+                style={{
+                  display: "flex",
+                  gap: 5,
+                  flexWrap: "wrap",
+                  marginBottom: 8,
+                }}
+              >
+                {scheduleGroups.map((g) => (
+                  <button
+                    key={g.schedule_no}
+                    type="button"
+                    className={`bo-seg-btn ${
+                      activeGroup?.schedule_no === g.schedule_no
+                        ? "is-active"
+                        : ""
+                    }`}
+                    onClick={() => setScheduleNo(g.schedule_no)}
+                  >
+                    {g.schedule_name}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <table
               style={{
                 width: "100%",
@@ -244,25 +315,33 @@ export function ContractHistoryDrawer({ contract, onClose }: Props) {
                 </tr>
               </thead>
               <tbody>
-                {stops.map((s, idx) => (
-                  <tr key={s.id ?? idx} style={{ borderBottom: "1px solid #E4E4E7" }}>
-                    <td className="mono-num" style={{ padding: "6px 8px" }}>
-                      {s.stop_order}
-                    </td>
-                    <td style={{ padding: "6px 8px" }}>
-                      <span className="mono-num" style={{ color: "#52525B" }}>
-                        {s.office_code}
-                      </span>{" "}
-                      {s.office_name}
-                    </td>
-                    <td className="mono-num" style={{ padding: "6px 8px" }}>
-                      {formatTimeShort(s.arrival_time)}
-                    </td>
-                    <td className="mono-num" style={{ padding: "6px 8px" }}>
-                      {formatTimeShort(s.departure_time)}
+                {stops.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ padding: "14px 8px", textAlign: "center", color: "#71717A" }}>
+                      ไม่มีข้อมูลจุดจอดในเที่ยวนี้
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  stops.map((s, idx) => (
+                    <tr key={s.id ?? idx} style={{ borderBottom: "1px solid #E4E4E7" }}>
+                      <td className="mono-num" style={{ padding: "6px 8px" }}>
+                        {s.stop_order}
+                      </td>
+                      <td style={{ padding: "6px 8px" }}>
+                        <span className="mono-num" style={{ color: "#52525B" }}>
+                          {s.office_code}
+                        </span>{" "}
+                        {s.office_name}
+                      </td>
+                      <td className="mono-num" style={{ padding: "6px 8px" }}>
+                        {formatTimeShort(s.arrival_time)}
+                      </td>
+                      <td className="mono-num" style={{ padding: "6px 8px" }}>
+                        {formatTimeShort(s.departure_time)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
